@@ -1592,9 +1592,11 @@ document.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement !== canvas) return;
   if (state.mode !== 'play') return;
   const sensitivity = 0.0022;
-  // The camera's yaw runs counter-clockwise (forward is sin/cos of it), so moving the pointer left
-  // (a negative movementX) has to decrease yaw: that turns the view left, not right.
-  player.yaw += event.movementX * sensitivity;
+  // Mouse-look follows the screen, never the world. Upright, the camera's up is +Y and a rightward
+  // pointer has to increase yaw; inverted, the camera is rolled a half turn, screen-right is world
+  // -X, and the same pointer has to decrease yaw. Without the -gSign factor the horizontal axis
+  // reverses every time the sky turns over, so aiming left would swing the view right.
+  player.yaw += event.movementX * sensitivity * -gSign;
   player.pitch = THREE.MathUtils.clamp(player.pitch - event.movementY * sensitivity, -1.53, 1.53);
 });
 
