@@ -1,0 +1,4 @@
+# local scratch: chrome profiles, raw renders, the conversion venv
+.shots/
+out/
+.freebuff/
