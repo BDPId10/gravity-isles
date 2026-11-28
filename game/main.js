@@ -4,7 +4,8 @@
 //   blocks      what the world is made of, and how long each takes to break
 //   world       seeded terrain: five islands, trees, crystal ore on the undersides
 //   mesher      face-culled chunks of baked vertex colour and ambient occlusion
-//   sky         golden-hour gradient, sun, clouds under the islands, violet when inverted
+//   sky         golden-hour gradient, one orbiting sun and moon, clouds under the islands,
+//               violet when inverted
 //   player      first-person walk / sprint / jump / fall damage, in either gravity
 //   mining      a voxel ray, three crack stages, blocks that drop into the hotbar
 //   gravity     the 45 s cycle, the 3 s warning, and the manual shard flip
@@ -401,12 +402,21 @@ const zenith = new THREE.Color(0x2b4f86);
 const underSky = new THREE.Color(0x6b4a57);
 const sunTint = new THREE.Color(0xffd9a0);
 
+// One sun and one moon ride a single slow orbit around the sky's own up axis. Their positions are
+// driven only by elapsed time, never by the gravity state, so a flip turns the world over without
+// spinning either body around the camera.
+const START_SUN_DIR = new THREE.Vector3(0.55, 0.42, -0.72).normalize();
+const SUN_ELEVATION = Math.asin(START_SUN_DIR.y);
+const MOON_ELEVATION = 0.33;
+const SKY_ORBIT_SPEED = 0.009;
+let skyOrbit = Math.atan2(-START_SUN_DIR.z, START_SUN_DIR.x);
+
 const skyUniforms = {
   topColor: { value: zenith.clone() },
   horizonColor: { value: horizon.clone() },
   groundColor: { value: underSky.clone() },
   sunColor: { value: sunTint.clone() },
-  sunDir: { value: new THREE.Vector3(0.55, 0.42, -0.72).normalize() },
+  sunDir: { value: START_SUN_DIR.clone() },
 };
 
 const skyMaterial = new THREE.ShaderMaterial({
@@ -484,7 +494,22 @@ const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
 }));
 sunSprite.scale.set(72, 72, 1);
 sunSprite.position.copy(skyUniforms.sunDir.value).multiplyScalar(330);
+sunSprite.name = 'sun';
 scene.add(sunSprite);
+
+// The moon is the one body the sky is allowed besides the sun: a single pale disc, opposite the sun.
+const moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: radialTexture('rgba(242,246,255,1)', 'rgba(203,216,255,0.92)', 2.4),
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  depthTest: false,
+  transparent: true,
+  fog: false,
+  toneMapped: false,
+}));
+moonSprite.scale.set(32, 32, 1);
+moonSprite.name = 'moon';
+scene.add(moonSprite);
 
 // Clouds sit under the islands; when the view turns over they are above instead, for free.
 const clouds = new THREE.Group();
@@ -1567,7 +1592,9 @@ document.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement !== canvas) return;
   if (state.mode !== 'play') return;
   const sensitivity = 0.0022;
-  player.yaw -= event.movementX * sensitivity;
+  // The camera's yaw runs counter-clockwise (forward is sin/cos of it), so moving the pointer left
+  // (a negative movementX) has to decrease yaw: that turns the view left, not right.
+  player.yaw += event.movementX * sensitivity;
   player.pitch = THREE.MathUtils.clamp(player.pitch - event.movementY * sensitivity, -1.53, 1.53);
 });
 
@@ -1691,7 +1718,28 @@ function updateCamera(elapsed) {
   camera.lookAt(camera.position.x + dir.x, camera.position.y + dir.y, camera.position.z + dir.z);
 }
 
+function updateSkyOrbit(dt) {
+  skyOrbit += dt * SKY_ORBIT_SPEED;
+  const sunRing = Math.cos(SUN_ELEVATION);
+  const moonRing = Math.cos(MOON_ELEVATION);
+  const moonAngle = skyOrbit + Math.PI;
+
+  skyUniforms.sunDir.value.set(
+    Math.cos(skyOrbit) * sunRing,
+    Math.sin(SUN_ELEVATION),
+    -Math.sin(skyOrbit) * sunRing,
+  );
+  sunSprite.position.copy(skyUniforms.sunDir.value).multiplyScalar(330);
+  moonSprite.position.set(
+    Math.cos(moonAngle) * moonRing,
+    Math.sin(MOON_ELEVATION),
+    -Math.sin(moonAngle) * moonRing,
+  ).multiplyScalar(330);
+}
+
 function updateSky(dt) {
+  updateSkyOrbit(dt);
+
   const target = state.inverted ? 1 : 0;
   flipMix += THREE.MathUtils.clamp(target - flipMix, -dt * 2.4, dt * 2.4);
 
@@ -1702,6 +1750,7 @@ function updateSky(dt) {
 
   sunSprite.material.color.copy(new THREE.Color(0xffffff)).lerp(new THREE.Color(0xcdb4ff), flipMix);
   sunSprite.material.opacity = 1 - flipMix * 0.35;
+  moonSprite.material.opacity = 0.7 + flipMix * 0.3;
 
   scene.fog.color.copy(new THREE.Color(0xf0a870)).lerp(new THREE.Color(0x3a1a5c), flipMix);
   hemi.color.copy(new THREE.Color(0xffe3bd)).lerp(new THREE.Color(0xb79bff), flipMix);
@@ -1917,8 +1966,9 @@ function stageShot(name) {
     showScreen('title');
     hud.classList.add('hidden');
     document.getElementById('bestScore').textContent = state.bestScore ? String(state.bestScore) : '—';
-    // The menu frames the same vista, but with the sun out of the lettering.
+    // The menu frames the same vista, but with the sun and moon out of the lettering.
     sunSprite.visible = false;
+    moonSprite.visible = false;
     shotView = {
       pos: [ISLANDS[0].cx + 2, 34, ISLANDS[0].cz + 68],
       look: [ISLANDS[0].cx - 32, 26, ISLANDS[0].cz],
@@ -1928,6 +1978,7 @@ function stageShot(name) {
   }
 
   sunSprite.visible = true;
+  moonSprite.visible = true;
 
   if (name === 'inverted') {
     state.inverted = true;
