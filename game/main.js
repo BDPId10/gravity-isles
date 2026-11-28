@@ -1486,6 +1486,14 @@ function updateOverlays() {
 const keys = new Set();
 let jumpQueued = false;
 
+// Ask for pointer lock without turning a refusal into an uncaught error: the browser rejects this
+// when the document is not active (an unfocused window, or a headless run), and the run goes on.
+function lockPointer() {
+  if (document.pointerLockElement) return;
+  const request = canvas.requestPointerLock();
+  if (request && typeof request.catch === 'function') request.catch(() => {});
+}
+
 function setMode(next) {
   if (state.mode === 'won' || state.mode === 'over') {
     if (next !== 'reset') return;
@@ -1494,7 +1502,7 @@ function setMode(next) {
     state.mode = 'play';
     showScreen(null);
     ensureAudio();
-    if (!document.pointerLockElement) canvas.requestPointerLock();
+    lockPointer();
   } else if (next === 'paused') {
     state.mode = 'paused';
     showScreen('pause');
@@ -1532,13 +1540,13 @@ function resetRun() {
   showScreen(null);
   ensureAudio();
   updateHud();
-  if (!document.pointerLockElement) canvas.requestPointerLock();
+  lockPointer();
 }
 
 canvas.addEventListener('mousedown', (event) => {
   if (state.mode !== 'play') return;
   if (document.pointerLockElement !== canvas) {
-    canvas.requestPointerLock();
+    lockPointer();
     return;
   }
   if (event.button === 0) mouse.left = true;
