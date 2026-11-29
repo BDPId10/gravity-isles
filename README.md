@@ -6,9 +6,9 @@
 
 GRAVITY ISLES — a voxel sandbox where gravity flips every 45 seconds; explore 5 floating islands, mine 12 Gravity Crystals to win.
 
-Five broken islands hang in the last hour of light, and every forty-five seconds the whole sky turns
-over: what was the floor becomes the ceiling, and the underside of the island you were standing on is
-suddenly the ground beneath your boots. Dig the glowing Gravity Crystals out of those undersides while
+Five broken islands hang in a bright, cloud-strewn sky, and every forty-five seconds the whole sky
+turns over: what was the floor becomes the ceiling, and the underside of the island you were standing
+on is suddenly the ground beneath your boots. Dig the glowing Gravity Crystals out of those undersides while
 Void Wisps drift across the gaps, or spend a shard to pull the sky over yourself.
 
 ## Run it

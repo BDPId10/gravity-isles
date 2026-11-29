@@ -9,16 +9,16 @@
 <link rel="icon" href="data:,">
 <style>
   :root {
-    --amber: #ffbe63;
+    --amber: #ffd25e;
     --cyan: #6ff5ec;
-    --violet: #a06bff;
-    --ink: #0b0d14;
-    --panel: rgba(14, 12, 24, 0.72);
-    --line: rgba(255, 226, 178, 0.22);
+    --violet: #b07bff;
+    --ink: #0a0d12;
+    --panel: rgba(10, 14, 20, 0.74);
+    --line: rgba(226, 240, 255, 0.22);
   }
   * { box-sizing: border-box; }
   html, body {
-    margin: 0; height: 100%; overflow: hidden; background: #0b0d14; color: #f7f0e6;
+    margin: 0; height: 100%; overflow: hidden; background: #0a0d12; color: #f4f8ff;
     font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
@@ -28,7 +28,7 @@
   /* ---------- screen-edge warnings ---------- */
   #vignette {
     position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 180ms linear;
-    box-shadow: inset 0 0 120px 30px rgba(255, 170, 60, 0.55), inset 0 0 260px 70px rgba(255, 120, 30, 0.18);
+    box-shadow: inset 0 0 120px 30px rgba(255, 150, 40, 0.55), inset 0 0 260px 70px rgba(255, 120, 30, 0.18);
   }
   #vignette.warn { opacity: 1; animation: pulse 700ms ease-in-out infinite; }
   @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
@@ -39,15 +39,15 @@
   #hud { position: fixed; inset: 0; pointer-events: none; }
   #hud .top { position: absolute; top: 16px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
   .card {
-    background: linear-gradient(180deg, rgba(16, 14, 26, 0.82), rgba(16, 14, 26, 0.62));
+    background: linear-gradient(180deg, rgba(10, 16, 24, 0.8), rgba(10, 16, 24, 0.58));
     border: 1px solid var(--line); border-radius: 12px; padding: 9px 13px; backdrop-filter: blur(6px);
     box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
   }
-  .label { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255, 236, 208, 0.62); }
+  .label { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(226, 240, 255, 0.62); }
   .value { font-size: 20px; font-weight: 700; letter-spacing: 0.02em; }
   #hpCard { min-width: 224px; }
   #hpBar { height: 9px; border-radius: 6px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-top: 6px; }
-  #hpFill { height: 100%; width: 100%; border-radius: 6px; background: linear-gradient(90deg, #ff6b5e, #ffb35c); transition: width 160ms linear; }
+  #hpFill { height: 100%; width: 100%; border-radius: 6px; background: linear-gradient(90deg, #ff6b5e, #ffc65c); transition: width 160ms linear; }
   #hearts { display: flex; gap: 5px; margin-top: 7px; }
   .heart { width: 13px; height: 13px; background: #ff5b6e; clip-path: polygon(50% 100%, 0% 45%, 0% 20%, 25% 0%, 50% 18%, 75% 0%, 100% 20%, 100% 45%); }
   .heart.spent { background: rgba(255, 255, 255, 0.16); }
@@ -57,17 +57,18 @@
   #gravArrow.flipped { transform: rotate(180deg); color: var(--violet); }
   #gravTime { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 19px; }
   #gravTime.soon { color: #ff9a4d; }
-  #gravState { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: rgba(255, 236, 208, 0.65); margin-top: 2px; }
+  #gravState { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: rgba(226, 240, 255, 0.65); margin-top: 2px; }
 
-  #rightCard { text-align: right; min-width: 168px; }
+  #rightCard { text-align: right; min-width: 172px; }
   #crystalValue { color: var(--cyan); text-shadow: 0 0 16px rgba(111, 245, 236, 0.55); }
-  #scoreValue { font-size: 15px; font-weight: 600; color: rgba(255, 236, 208, 0.86); }
+  #scoreValue { font-size: 15px; font-weight: 600; color: rgba(236, 246, 255, 0.86); }
+  #seedTag { font-size: 10px; letter-spacing: 0.1em; color: rgba(226, 240, 255, 0.45); margin-top: 3px; }
 
   #hotbar { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; gap: 7px; padding: 8px; border-radius: 14px;
-    background: rgba(12, 11, 20, 0.7); border: 1px solid var(--line); backdrop-filter: blur(6px); }
+    background: rgba(8, 12, 18, 0.72); border: 1px solid var(--line); backdrop-filter: blur(6px); }
   .slot { position: relative; width: 54px; height: 54px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.14);
     background: rgba(255, 255, 255, 0.05); display: grid; place-items: center; overflow: hidden; }
-  .slot.sel { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber), 0 0 18px rgba(255, 190, 99, 0.35); }
+  .slot.sel { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber), 0 0 18px rgba(255, 210, 94, 0.35); }
   .slot .swatch { width: 30px; height: 30px; border-radius: 5px; box-shadow: inset 0 -7px 0 rgba(0, 0, 0, 0.24), inset 0 2px 0 rgba(255, 255, 255, 0.22); }
   .slot .count { position: absolute; right: 4px; bottom: 2px; font-size: 12px; font-weight: 700; text-shadow: 0 1px 3px #000; }
   .slot .key { position: absolute; left: 4px; top: 1px; font-size: 9px; opacity: 0.5; }
@@ -78,51 +79,56 @@
   #shardCard { position: absolute; bottom: 22px; right: 20px; text-align: right; font-size: 12px; }
   #shardCount { font-weight: 700; color: var(--cyan); font-size: 16px; }
   #crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); }
-  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255, 245, 235, 0.82); box-shadow: 0 0 4px rgba(0, 0, 0, 0.8); }
+  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255, 255, 255, 0.85); box-shadow: 0 0 4px rgba(0, 0, 0, 0.8); }
   #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
   #crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
   #toast { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); font-size: 15px; letter-spacing: 0.04em;
-    background: rgba(12, 11, 20, 0.7); border: 1px solid var(--line); border-radius: 999px; padding: 7px 18px; opacity: 0; transition: opacity 260ms; }
+    background: rgba(8, 12, 18, 0.72); border: 1px solid var(--line); border-radius: 999px; padding: 7px 18px; opacity: 0; transition: opacity 260ms; }
   #toast.show { opacity: 1; }
 
   /* ---------- crafting ---------- */
   #craft { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 430px; padding: 22px 24px; border-radius: 16px;
     background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(10px); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55); }
   #craft h2 { margin: 0 0 4px; font-size: 18px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--amber); }
-  #craft .sub { font-size: 12px; color: rgba(255, 236, 208, 0.6); margin-bottom: 16px; }
+  #craft .sub { font-size: 12px; color: rgba(226, 240, 255, 0.6); margin-bottom: 16px; }
   .recipe { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 10px;
     border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); margin-bottom: 10px; }
   .recipe.ready { border-color: rgba(111, 245, 236, 0.45); background: rgba(111, 245, 236, 0.07); }
   .recipe .name { font-weight: 700; font-size: 14px; }
-  .recipe .cost { font-size: 12px; color: rgba(255, 236, 208, 0.66); margin-top: 3px; }
+  .recipe .cost { font-size: 12px; color: rgba(226, 240, 255, 0.66); margin-top: 3px; }
   .recipe .key { font-size: 11px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; color: var(--amber); }
-  #craftFoot { margin-top: 6px; font-size: 12px; color: rgba(255, 236, 208, 0.55); }
+  #craftFoot { margin-top: 6px; font-size: 12px; color: rgba(226, 240, 255, 0.55); }
 
   /* ---------- screens ---------- */
   .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
-    text-align: center; padding: 32px; background: radial-gradient(circle at 50% 42%, rgba(10, 9, 18, 0.28), rgba(6, 6, 12, 0.86) 78%); }
+    text-align: center; padding: 32px; background: radial-gradient(circle at 50% 44%, rgba(6, 12, 22, 0.02), rgba(4, 8, 14, 0.46) 92%); }
   .titleBig { font-size: clamp(46px, 10vw, 108px); font-weight: 800; letter-spacing: 0.1em; line-height: 0.95; margin: 0;
-    background: linear-gradient(180deg, #fff3d6 4%, #ffbe63 46%, #ff8b5c 78%, #b96bd8 130%);
-    -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 12px 34px rgba(255, 140, 60, 0.32)); }
-  .tagline { max-width: 660px; font-size: 15px; line-height: 1.6; color: rgba(255, 236, 208, 0.78); margin: 0; }
-  .play { pointer-events: auto; cursor: pointer; border: 1px solid rgba(255, 190, 99, 0.7); color: #1a1206; font-weight: 800; letter-spacing: 0.18em;
-    text-transform: uppercase; font-size: 13px; padding: 14px 34px; border-radius: 999px; background: linear-gradient(180deg, #ffd79a, #ffab4d);
-    box-shadow: 0 10px 30px rgba(255, 150, 60, 0.35); transition: transform 120ms ease, box-shadow 160ms ease; }
-  .play:hover { transform: translateY(-1px); box-shadow: 0 14px 36px rgba(255, 150, 60, 0.48); }
-  .controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 18px; max-width: 760px; font-size: 12px; color: rgba(255, 236, 208, 0.72); }
+    background: linear-gradient(180deg, #ffffff 4%, #c8f2a8 38%, #6fd06a 62%, #38a0d8 118%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 2px 2px rgba(6, 20, 12, 0.55)) drop-shadow(0 12px 34px rgba(10, 40, 20, 0.6)); }
+  .tagline { max-width: 660px; font-size: 15px; line-height: 1.6; color: rgba(240, 248, 255, 0.9); margin: 0;
+    text-shadow: 0 1px 3px rgba(4, 10, 18, 0.85), 0 6px 22px rgba(4, 10, 18, 0.7); }
+  .play { pointer-events: auto; cursor: pointer; border: 1px solid rgba(255, 210, 94, 0.7); color: #1a1206; font-weight: 800; letter-spacing: 0.18em;
+    text-transform: uppercase; font-size: 13px; padding: 14px 34px; border-radius: 999px; background: linear-gradient(180deg, #ffe291, #ffb43f);
+    box-shadow: 0 10px 30px rgba(255, 170, 50, 0.35); transition: transform 120ms ease, box-shadow 160ms ease; }
+  .play:hover { transform: translateY(-1px); box-shadow: 0 14px 36px rgba(255, 170, 50, 0.48); }
+  .controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 18px; max-width: 760px; font-size: 12px; color: rgba(240, 248, 255, 0.82);
+    text-shadow: 0 1px 3px rgba(4, 10, 18, 0.9); }
   .controls span { display: flex; gap: 7px; align-items: center; justify-content: flex-start; }
   .controls b { font-weight: 600; color: var(--amber); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 11px; min-width: 22px; text-align: center; }
-  .best { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 236, 208, 0.5); }
+  .best { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(236, 246, 255, 0.7); text-shadow: 0 1px 3px rgba(4, 10, 18, 0.9); }
   .best b { color: var(--cyan); font-size: 14px; letter-spacing: 0; }
+  .seedLine { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(236, 246, 255, 0.62); text-shadow: 0 1px 3px rgba(4, 10, 18, 0.9); }
+  .seedLine b { color: #c8f2a8; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
   .screen h2 { font-size: 34px; margin: 0; letter-spacing: 0.06em; }
-  .screen p { margin: 0; color: rgba(255, 236, 208, 0.75); max-width: 560px; line-height: 1.65; font-size: 14px; }
-  .statRow { display: flex; gap: 26px; font-size: 13px; color: rgba(255, 236, 208, 0.72); }
-  .statRow b { display: block; font-size: 22px; color: #fff3d6; }
-  .hint { font-size: 12px; color: rgba(255, 236, 208, 0.45); letter-spacing: 0.08em; }
+  .screen p { margin: 0; color: rgba(236, 246, 255, 0.78); max-width: 560px; line-height: 1.65; font-size: 14px; }
+  .statRow { display: flex; gap: 26px; font-size: 13px; color: rgba(236, 246, 255, 0.74); }
+  .statRow b { display: block; font-size: 22px; color: #ffffff; }
+  .hint { font-size: 12px; color: rgba(236, 246, 255, 0.45); letter-spacing: 0.08em; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Gravity Isles: five floating islands you mine and build on while gravity turns over"></canvas>
+<canvas id="game" aria-label="Gravity Isles: a seeded archipelago you mine and build on while gravity turns over"></canvas>
 
 <div id="vignette"></div>
 <div id="damage"></div>
@@ -145,6 +151,7 @@
       <div class="label">Gravity crystals</div>
       <div class="value" id="crystalValue">0 / 12</div>
       <div id="scoreValue">score 0</div>
+      <div id="seedTag">seed &mdash;</div>
     </div>
   </div>
   <div id="crosshair"></div>
@@ -170,8 +177,9 @@
 
 <div id="title" class="screen">
   <h1 class="titleBig">GRAVITY<br>ISLES</h1>
-  <p class="tagline">Five broken islands hang in the last hour of light. Dig out twelve gravity crystals &mdash; but every
-    forty-five seconds the whole sky turns over, and what was the floor becomes the ceiling.</p>
+  <p class="tagline">Every run raises a different archipelago: five floating islands, hills on top, glowing crystal
+    clusters underneath. Dig out twelve crystals &mdash; but every forty-five seconds the sky turns over, and what
+    was the floor becomes the ceiling.</p>
   <button id="playBtn" class="play">Click to play</button>
   <div class="controls">
     <span><b>WASD</b> move</span>
@@ -187,6 +195,7 @@
     <span><b>R</b> restart</span>
     <span><b>Collect 12</b> to win</span>
   </div>
+  <div class="seedLine">Isles seed <b id="titleSeed">&mdash;</b></div>
   <div class="best">Best score <b id="bestScore">&mdash;</b></div>
 </div>
 
@@ -204,7 +213,7 @@
     <div>Crystals<b id="overCrystals">0</b></div>
     <div>Score<b id="overScore">0</b></div>
   </div>
-  <div class="hint">Press R to start again</div>
+  <div class="hint">Press R to raise a new archipelago</div>
 </div>
 
 <div id="won" class="screen hidden">
@@ -215,7 +224,7 @@
     <div>Crystals<b id="wonCrystals">12</b></div>
     <div>Time<b id="wonTime">0:00</b></div>
   </div>
-  <div class="hint">Press R to run it again</div>
+  <div class="hint">Press R to raise a new archipelago</div>
 </div>
 
 <script src="./vendor/three.min.js"></script>
