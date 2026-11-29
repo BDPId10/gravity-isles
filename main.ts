@@ -2,10 +2,10 @@
 // writes the dossier the judge reads. Run it with `MAKEFUN_OUTPUT_DIR=out node main.ts`.
 //
 // A working make-minecraft-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library.
+// game/ folder, plain static files a desktop browser loads offline (game/index.html and its classic
+// scripts, with three.js vendored under game/vendor/ and no network request at play time), and the
+// program hands it in. It copies game/ and screenshots/ from beside this file to /output and writes
+// /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output.
