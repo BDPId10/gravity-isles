@@ -1140,6 +1140,18 @@ function updatePlayer(dt) {
 function respawn(dead) {
   player.pos.copy(state.spawn);
   player.pos.y += 0.02;
+  // With the sky turned over, the spawn's grassy top is a ceiling: come back under the home isle,
+  // on the face gravity now pulls toward, instead of being dragged straight up into the void.
+  if (gSign === 1) {
+    const cx = Math.floor(state.spawn.x);
+    const cz = Math.floor(state.spawn.z);
+    for (let y = 0; y < WY; y += 1) {
+      if (solid(cx, y, cz)) {
+        player.pos.y = y - HALF_HEIGHT - 0.02;
+        break;
+      }
+    }
+  }
   player.vel.set(0, 0, 0);
   player.fallDistance = 0;
   player.grounded = true;
@@ -1927,6 +1939,10 @@ function resetRun() {
   state.mining.x = -1;
   state.craftOpen = false;
   state.pushTimer = 0;
+  state.message = '';
+  state.messageTimer = 0;
+  el.toast.textContent = '';
+  el.toast.classList.remove('show');
   el.craft.classList.add('hidden');
   hotbar.splice(0, 9,
     { id: DIRT, count: 10 }, { id: STONE, count: 8 }, { id: WOOD, count: 6 },
@@ -2026,7 +2042,7 @@ document.addEventListener('keydown', (event) => {
   }
 
   if (event.code === 'KeyR') {
-    if (state.mode === 'over' || state.mode === 'won' || event.shiftKey) {
+    if (state.mode === 'over' || state.mode === 'won' || state.mode === 'paused' || event.shiftKey) {
       resetRun();
       return;
     }
