@@ -4,12 +4,13 @@
 [![rank](https://make.fun/badge/make-minecraft-01/BDPId10/gravity-isles/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 [![reward](https://make.fun/badge/make-minecraft-01/BDPId10/gravity-isles/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 
-GRAVITY ISLES — a voxel sandbox where gravity flips every 45 seconds; explore 5 floating islands, mine 12 Gravity Crystals to win.
+GRAVITY ISLES — a voxel sandbox where gravity flips every 45 seconds; cross one continuous continent, mine 12 Gravity Crystals to win.
 
-Five broken islands hang in a bright, cloud-strewn sky, and every forty-five seconds the whole sky
-turns over: what was the floor becomes the ceiling, and the underside of the island you were standing
-on is suddenly the ground beneath your boots. Dig the glowing Gravity Crystals out of those undersides while
-Void Wisps drift across the gaps, or spend a shard to pull the sky over yourself.
+One seeded 112 × 112 continent waits below: rolling plains, a dense amberwood forest and a winding
+river full of seagrass, coral, voxel cod and salmon. Five huge islands hang above it, their undersides
+seamed with glowing Gravity Crystals. Dig twelve out while Void Wisps drift across the gaps — but every
+forty-five seconds the whole sky turns over: what was the floor becomes the ceiling, and the underside
+of the isle you were standing on is suddenly the ground beneath your boots.
 
 ## Run it
 
@@ -38,7 +39,7 @@ without a server.
 | `Shift` | sprint |
 | Left mouse | mine the targeted block |
 | Right mouse | place the selected block |
-| `1`–`9` | pick a hotbar slot |
+| `1`–`9` / scroll | pick a hotbar slot (1 pickaxe, 2 axe) |
 | `C` | open the Stonepile Forge |
 | `F` | flip gravity by hand (costs 1 shard) |
 | `Esc` | pause |

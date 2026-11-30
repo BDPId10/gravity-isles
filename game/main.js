@@ -1,25 +1,30 @@
-// GRAVITY ISLES — a first-person voxel sandbox on a seeded archipelago, where gravity turns over
+// GRAVITY ISLES — a first-person voxel sandbox on one seeded continent, where gravity turns over
 // every forty-five seconds. One classic script: no build step, no module loading, no network requests.
 //
-//   blocks      ten block kinds, their hardness, and the atlas tile of each face
-//   rng         mulberry32 and a stable 2D hash: a whole world out of one number
-//   archipelago five floating islands, seeded in place, size, height and gap
-//   terrain     a hilly top, dirt and stone under it, crystal clusters only underneath
+//   blocks      eleven block kinds (river water included), their hardness and atlas tiles
+//   rng         mulberry32 plus stable value noise: one seed, one whole world
+//   land        one continuous 112 x 112 continent: rolling hills, flat plains, a grassy skin
+//   forest      a single dense wood on the plain, trees you can fell with the axe
+//   river       a meandering river cut through the land, sandy banks, a water surface
+//   riverlife   seagrass and coral on the bed, voxel cod and salmon swimming in the current
+//   skylsles    five big islands hanging above the land, crystal seams on their undersides
 //   atlas       the 16 px pixel tiles drawn once, so the world reads as blocks up close
-//   mesher      face-culled chunks with baked ambient occlusion and atlas UVs
+//   mesher      face-culled chunks with baked ambient occlusion, plus a separate water layer
 //   sky         blue daylight, one square sun, one square moon, blocky clouds
-//   body        the blocky player the shots show standing on an island
+//   body        the blocky player model, its pickaxe and axe swapping with the hotbar
+//   viewmodel   the tool held in the first-person right hand
 //   player      first-person movement and collisions, in either gravity
+//   tools       nine hotbar slots: pickaxe, axe, and seven pockets of mined blocks
 //   mining      a voxel ray, three crack stages, blocks that drop into the hotbar
 //   gravity     the 45 s cycle, its 3 s warning, and the shard flip
-//   wisps       two drifting hazards per island
+//   wisps       two drifting hazards per sky isle
 //   audio       every sound synthesised with WebAudio
 //   hud         title, play, pause, dead, won
 //   shots       ?shot=cover|inverted|mining|title stages a screenshot and sets __shotReady
 
-const WX = 64;
-const WY = 48;
-const WZ = 64;
+const WX = 112;
+const WY = 64;
+const WZ = 112;
 
 const AIR = 0;
 const GRASS = 1;
@@ -31,8 +36,9 @@ const LEAVES = 6;
 const CRYSTAL = 7;
 const UNDER = 8;
 const BEDROCK = 9;
+const WATER = 10;
 
-// One row of tiles in the atlas, sixteen pixels square each.
+// One row of tiles in the atlas, sixteen pixels square each. Water has its own sheet.
 const T_GRASS_TOP = 0;
 const T_GRASS_SIDE = 1;
 const T_DIRT = 2;
@@ -48,43 +54,62 @@ const T_BEDROCK = 10;
 const BLOCKS = {
   [GRASS]: { name: 'Sunmoss turf', hardness: 0.6, swatch: 0x61a437, tiles: { top: T_GRASS_TOP, side: T_GRASS_SIDE, bottom: T_DIRT } },
   [DIRT]: { name: 'Loam', hardness: 0.6, swatch: 0x866042, tiles: { top: T_DIRT, side: T_DIRT, bottom: T_DIRT } },
-  [STONE]: { name: 'Ridgestone', hardness: 2.0, swatch: 0x82868c, tiles: { top: T_STONE, side: T_STONE, bottom: T_STONE } },
-  [SAND]: { name: 'Pale sand', hardness: 0.5, swatch: 0xe2d19b, tiles: { top: T_SAND, side: T_SAND, bottom: T_SAND } },
-  [WOOD]: { name: 'Amberwood', hardness: 1.2, swatch: 0x926e44, tiles: { top: T_WOOD_TOP, side: T_WOOD_SIDE, bottom: T_WOOD_TOP } },
+  [STONE]: { name: 'Ridgestone', hardness: 2.2, swatch: 0x82868c, tiles: { top: T_STONE, side: T_STONE, bottom: T_STONE } },
+  [SAND]: { name: 'River sand', hardness: 0.5, swatch: 0xe2d19b, tiles: { top: T_SAND, side: T_SAND, bottom: T_SAND } },
+  [WOOD]: { name: 'Amberwood', hardness: 1.4, swatch: 0x926e44, tiles: { top: T_WOOD_TOP, side: T_WOOD_SIDE, bottom: T_WOOD_TOP } },
   [LEAVES]: { name: 'Leaf canopy', hardness: 0.2, swatch: 0x3a7a2d, tiles: { top: T_LEAVES, side: T_LEAVES, bottom: T_LEAVES } },
-  [CRYSTAL]: { name: 'Gravity crystal', hardness: 3.0, swatch: 0x50ece8, tiles: { top: T_CRYSTAL, side: T_CRYSTAL, bottom: T_CRYSTAL } },
-  [UNDER]: { name: 'Rootstone', hardness: 0.6, swatch: 0x60684a, tiles: { top: T_UNDER, side: T_UNDER, bottom: T_UNDER } },
+  [CRYSTAL]: { name: 'Gravity crystal', hardness: 3.2, swatch: 0x50ece8, tiles: { top: T_CRYSTAL, side: T_CRYSTAL, bottom: T_CRYSTAL } },
+  [UNDER]: { name: 'Rootstone', hardness: 0.7, swatch: 0x60684a, tiles: { top: T_UNDER, side: T_UNDER, bottom: T_UNDER } },
   [BEDROCK]: { name: 'Anchorbedrock', hardness: Infinity, swatch: 0x4a4a50, tiles: { top: T_BEDROCK, side: T_BEDROCK, bottom: T_BEDROCK } },
+  [WATER]: { name: 'River water', hardness: Infinity, swatch: 0x2f7fd0, liquid: true, tiles: { top: T_STONE, side: T_STONE, bottom: T_STONE } },
 };
 
-// The world's mix by volume, as the brief asks: grass 10, dirt 25, stone 48, sand 5, wood 4,
-// leaves 5, crystal ore 2, bedrock 1. Generation reaches for it from the top down: a grass skin,
-// two dirt layers, a stone core, sandy beaches, trees on the larger islands, ore only underneath.
-const MIX = [[GRASS, 10], [DIRT, 25], [STONE, 48], [SAND, 5], [WOOD, 4], [LEAVES, 5], [CRYSTAL, 2], [BEDROCK, 1]];
-const STONE_MIX = MIX.filter(([id]) => id === DIRT || id === STONE); // 25 : 48
-const UNDERSIDE_MIX = [[STONE, 48], [UNDER, 25], [BEDROCK, 1]]; // ore is clustered in after, never alone
+// The underside of a sky isle is stone and root-earth, never a green stripe.
+const STONE_MIX = [[DIRT, 25], [STONE, 48]];
+const UNDERSIDE_MIX = [[STONE, 48], [UNDER, 25], [BEDROCK, 1]];
 
 const GRAVITY = 26;
 const JUMP_SPEED = Math.sqrt(2 * GRAVITY * 1.25);
 const WALK_SPEED = 4.3;
 const SPRINT_SPEED = 6.5;
-const REACH = 5;
+const REACH = 5.5;
 const FLIP_PERIOD = 45;
 const WARN_TIME = 3;
 const WIN_CRYSTALS = 12;
 const MAX_SHARDS = 5;
 
+// The river: water occupies y 10..13, so its surface sits at y 14, one below the sandy banks.
+const RIVER_BED = 9;
+const RIVER_TOP = 13;
+const RIVER_SURFACE = RIVER_TOP + 1;
+const BANK_HEIGHT = 14;
+const TAU = Math.PI * 2;
+
 const world = new Uint8Array(WX * WY * WZ);
 const cellIndex = (x, y, z) => (y * WZ + z) * WX + x;
-
-function solid(x, y, z) {
-  if (x < 0 || y < 0 || z < 0 || x >= WX || y >= WY || z >= WZ) return false;
-  return world[cellIndex(x, y, z)] !== AIR;
-}
 
 function blockAt(x, y, z) {
   if (x < 0 || y < 0 || z < 0 || x >= WX || y >= WY || z >= WZ) return AIR;
   return world[cellIndex(x, y, z)];
+}
+
+// Everything that stops a body or hides a face. Water is drawn and swum through, never stood on.
+function solid(x, y, z) {
+  const id = blockAt(x, y, z);
+  return id !== AIR && id !== WATER;
+}
+
+function solidAt(x, y, z) {
+  return solid(x, y, z);
+}
+
+function topSolidY(x, z) {
+  const cx = Math.floor(x);
+  const cz = Math.floor(z);
+  for (let y = WY - 1; y >= 0; y -= 1) {
+    if (solid(cx, y, cz)) return y;
+  }
+  return -1;
 }
 
 // ---------------------------------------------------------------- seeded rng
@@ -123,6 +148,17 @@ function valueNoise2(x, z, scale, salt) {
   return (a * (1 - sx) + b * sx) * (1 - sz) + (c * (1 - sx) + d * sx) * sz;
 }
 
+function fbm2(x, z, salt) {
+  return valueNoise2(x, z, 34, salt) * 0.62 + valueNoise2(x, z, 13, salt + 1) * 0.28 + valueNoise2(x, z, 5, salt + 2) * 0.1;
+}
+
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+function smoothstep(t) {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+const lerp = (a, b, t) => a + (b - a) * t;
+
 function weightedPick(rng, entries) {
   const total = entries.reduce((sum, entry) => sum + entry[1], 0);
   let roll = rng() * total;
@@ -133,174 +169,243 @@ function weightedPick(rng, entries) {
   return entries[entries.length - 1][0];
 }
 
-// ---------------------------------------------------------------- archipelago
+// ---------------------------------------------------------------- the continent
 
-const TAU = Math.PI * 2;
-const ISLAND_COUNT = 5;
-const MIN_GAP = 6;
-const MAX_GAP = 10;
+// One river, crossing the whole continent from edge to edge, drifting north and south as it goes.
+function riverCenterZ(x) {
+  return WZ * 0.5 + Math.sin(x * 0.052) * 15 + Math.sin(x * 0.019 + 1.7) * 8.5;
+}
 
-function planIslands(rng) {
-  const islands = [];
-  for (let i = 0; i < ISLAND_COUNT; i += 1) {
-    let spot = null;
-    for (let attempt = 0; attempt < 400 && !spot; attempt += 1) {
-      const r = 7 + Math.floor(rng() * 8); // 7..14 across the radius: islands of 14..28 blocks
-      const anchor = islands.length ? islands[Math.floor(rng() * islands.length)] : null;
-      let cx;
-      let cz;
-      if (anchor) {
-        // Hang the next island off a placed one at the width of both plus a 6..10 block gap.
-        const reach = anchor.r + r + MIN_GAP + rng() * (MAX_GAP - MIN_GAP);
-        const angle = rng() * TAU;
-        cx = anchor.cx + Math.cos(angle) * reach;
-        cz = anchor.cz + Math.sin(angle) * reach;
-      } else {
-        cx = WX / 2 + (rng() - 0.5) * 10;
-        cz = WZ / 2 + (rng() - 0.5) * 10;
+function riverHalfWidth(x) {
+  return 3.2 + valueNoise2(x, 3.5, 22, 61) * 2.3;
+}
+
+function riverDistance(x, z) {
+  return Math.abs(z - riverCenterZ(x));
+}
+
+function isPlains(x, z) {
+  return valueNoise2(x, z, 26, 41) > 0.54;
+}
+
+function naturalHeight(x, z) {
+  const base = 12.5 + fbm2(x, z, 11) * 8.5;
+  const roll = (valueNoise2(x, z, 12, 29) - 0.5) * 3.6;
+  const plains = isPlains(x, z);
+  const bump = !plains && valueNoise2(x, z, 8, 83) > 0.8 ? 2 : 0;
+  return clamp(Math.round(base + (plains ? roll * 0.22 : roll) + bump), 10, 27);
+}
+
+// The land column at x, z: a flat channel for the river, sandy banks in a shallow valley, then hills.
+function columnPlan(x, z) {
+  const hw = riverHalfWidth(x);
+  const d = riverDistance(x, z);
+  if (d < hw) return { top: RIVER_BED, water: true, sand: true, hw };
+  let h = naturalHeight(x, z);
+  const near = d - hw;
+  if (near < 18) {
+    const t = smoothstep(1 - near / 18);
+    h = Math.round(lerp(h, BANK_HEIGHT, t * 0.85));
+  }
+  if (near < 6) h = Math.max(BANK_HEIGHT, h);
+  return { top: Math.min(h, WY - 14), water: false, sand: near < 2.6, hw };
+}
+
+function buildLand(rng) {
+  for (let z = 0; z < WZ; z += 1) {
+    for (let x = 0; x < WX; x += 1) {
+      const plan = columnPlan(x, z);
+      for (let y = 0; y <= plan.top; y += 1) {
+        let id;
+        if (y === 0) id = BEDROCK;
+        else if (y === plan.top) id = plan.sand ? SAND : GRASS;
+        else if (y >= plan.top - 3) id = plan.sand ? SAND : DIRT;
+        else id = STONE;
+        world[cellIndex(x, y, z)] = id;
       }
-      cx = Math.round(cx);
-      cz = Math.round(cz);
-      if (cx - r < 2 || cx + r > WX - 3 || cz - r < 2 || cz + r > WZ - 3) continue;
-      let clear = true;
-      for (const other of islands) {
-        if (Math.hypot(cx - other.cx, cz - other.cz) - r - other.r < MIN_GAP) { clear = false; break; }
+      if (plan.water) {
+        for (let y = plan.top + 1; y <= RIVER_TOP; y += 1) world[cellIndex(x, y, z)] = WATER;
       }
-      if (clear) spot = { cx, cz, r };
     }
-    if (!spot) spot = roomiestSpot(islands, rng);
-    islands.push({
+  }
+  // Scatter a little stone through the soil so a dug pit does not read as solid beige.
+  for (let attempt = 0; attempt < 260; attempt += 1) {
+    const x = 2 + Math.floor(rng() * (WX - 4));
+    const z = 2 + Math.floor(rng() * (WZ - 4));
+    const h = topSolidY(x, z);
+    if (h < 6) continue;
+    if (blockAt(x, h, z) !== GRASS) continue;
+    const y = h - 1 - Math.floor(rng() * 2);
+    if (blockAt(x, y, z) === DIRT) world[cellIndex(x, y, z)] = STONE;
+  }
+}
+
+// ---------------------------------------------------------------- forest
+
+const FOREST_CX = 36;
+const FOREST_CZ = 56;
+
+function forestSpace(x, z) {
+  const dx = (x - FOREST_CX) / 25;
+  const dz = (z - FOREST_CZ) / 19;
+  const wobble = (valueNoise2(x, z, 7, 97) - 0.5) * 0.34;
+  return 1 - Math.hypot(dx, dz) + wobble;
+}
+
+function edgeClear(x, z, radius) {
+  if (x < radius + 1 || z < radius + 1 || x >= WX - radius - 1 || z >= WZ - radius - 1) return false;
+  return true;
+}
+
+function plantTree(x, z, rng, heightBonus = 0) {
+  if (!edgeClear(x, z, 3)) return false;
+  const top = topSolidY(x, z);
+  if (top < 4 || top > WY - 14) return false;
+  if (blockAt(x, top, z) !== GRASS) return false;
+  if (solid(x, top + 1, z)) return false;
+  for (let ox = -1; ox <= 1; ox += 1) {
+    for (let oz = -1; oz <= 1; oz += 1) {
+      if (blockAt(x + ox, top, z + oz) !== GRASS) return false;
+    }
+  }
+
+  const height = 5 + Math.floor(rng() * 3) + heightBonus;
+  const crown = top + height;
+  for (let i = 1; i <= height; i += 1) world[cellIndex(x, top + i, z)] = WOOD;
+
+  // Three leafy layers: a broad skirt, a middle ring, then the crown.
+  for (let ly = -2; ly <= 1; ly += 1) {
+    const spread = ly <= -1 ? 2 : 1;
+    for (let lz = -spread; lz <= spread; lz += 1) {
+      for (let lx = -spread; lx <= spread; lx += 1) {
+        if (Math.abs(lx) === spread && Math.abs(lz) === spread) {
+          if (rng() < 0.7) continue;
+        }
+        const xx = x + lx;
+        const zz = z + lz;
+        const yy = crown + ly;
+        if (xx < 1 || zz < 1 || xx >= WX - 1 || zz >= WZ - 1 || yy >= WY - 1) continue;
+        if (world[cellIndex(xx, yy, zz)] !== AIR) continue;
+        world[cellIndex(xx, yy, zz)] = LEAVES;
+      }
+    }
+  }
+  world[cellIndex(x, crown + 1, z)] = LEAVES;
+  return true;
+}
+
+function plantForest(rng) {
+  const placed = [];
+  // A jittered grid keeps the wood dense but never lets two trunks merge.
+  for (let gz = -20; gz <= 20; gz += 3) {
+    for (let gx = -24; gx <= 24; gx += 3) {
+      const x = FOREST_CX + gx + Math.round((rng() - 0.5) * 2);
+      const z = FOREST_CZ + gz + Math.round((rng() - 0.5) * 2);
+      const space = forestSpace(x, z);
+      if (space < -0.05) continue;
+      if (riverDistance(x, z) < riverHalfWidth(x) + 3.5) continue;
+      if (rng() > 0.35 + space * 0.55) continue;
+      if (placed.some(([px, pz]) => Math.hypot(px - x, pz - z) < 2.4)) continue;
+      if (plantTree(x, z, rng, space > 0.35 ? 1 : 0)) placed.push([x, z]);
+    }
+  }
+  // A handful of lone trees out on the plains, the way a Minecraft plain keeps a few.
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const x = 8 + Math.floor(rng() * (WX - 16));
+    const z = 8 + Math.floor(rng() * (WZ - 16));
+    if (forestSpace(x, z) > -0.02) continue;
+    if (riverDistance(x, z) < riverHalfWidth(x) + 4) continue;
+    if (rng() > 0.35) continue;
+    if (placed.some(([px, pz]) => Math.hypot(px - x, pz - z) < 4)) continue;
+    if (plantTree(x, z, rng)) placed.push([x, z]);
+    if (placed.length > 150) break;
+  }
+  return placed;
+}
+
+// ---------------------------------------------------------------- sky isles
+
+const ISLAND_SPOTS = [[56, 56], [28, 32], [86, 30], [30, 86], [86, 88]];
+
+function planSkyIsles(rng) {
+  const isles = [];
+  for (let i = 0; i < ISLAND_SPOTS.length; i += 1) {
+    const [bx, bz] = ISLAND_SPOTS[i];
+    let cx = clamp(bx + Math.round((rng() - 0.5) * 6), 20, WX - 20);
+    let cz = clamp(bz + Math.round((rng() - 0.5) * 6), 20, WZ - 20);
+    let r = 11 + Math.floor(rng() * 5); // 11..15 across the radius: big islands, not pebbles
+    for (const other of isles) {
+      const gap = Math.hypot(cx - other.cx, cz - other.cz) - r - other.r;
+      if (gap < 5) {
+        cx = other.cx + (cx - other.cx) * 0.8;
+        cz = other.cz + (cz - other.cz) * 0.8;
+        r = Math.max(9, r - 2);
+      }
+    }
+    isles.push({
       id: i,
-      cx: spot.cx,
-      cz: spot.cz,
-      r: spot.r,
-      top: 10 + Math.floor(rng() * 25), // island tops between Y 10 and Y 34
-      thick: 4 + Math.floor(rng() * 3),
+      cx,
+      cz,
+      r,
+      top: 46 + Math.floor(rng() * 8),
+      thick: 4 + Math.floor(rng() * 4),
       phase: [rng() * TAU, rng() * TAU, rng() * TAU],
-      beach: rng() * TAU,
       topY: 0,
+      bottomY: 0,
       clusters: [],
     });
   }
-  return islands;
+  return isles;
 }
 
-// A seed that cannot fit a fifth island still gets one: the point with the most room around it.
-function roomiestSpot(islands, rng) {
-  let best = { cx: 32, cz: 32, r: 6 };
-  let bestRoom = -Infinity;
-  for (let cz = 9; cz < WZ - 8; cz += 2) {
-    for (let cx = 9; cx < WX - 8; cx += 2) {
-      let room = Infinity;
-      for (const other of islands) room = Math.min(room, Math.hypot(cx - other.cx, cz - other.cz) - other.r);
-      if (room > bestRoom) {
-        bestRoom = room;
-        best = { cx, cz, r: 6 };
-      }
-    }
-  }
-  return { cx: best.cx + Math.round((rng() - 0.5) * 3), cz: best.cz + Math.round((rng() - 0.5) * 3), r: best.r };
-}
-
-function buildIsland(island, rng) {
-  const span = Math.ceil(island.r * 1.06) + 1;
-  const phase = island.phase;
+function buildIsle(isle, rng) {
+  const span = Math.ceil(isle.r * 1.06) + 1;
+  const phase = isle.phase;
+  let lowest = WY;
   for (let dz = -span; dz <= span; dz += 1) {
     for (let dx = -span; dx <= span; dx += 1) {
-      const x = island.cx + dx;
-      const z = island.cz + dz;
+      const x = isle.cx + dx;
+      const z = isle.cz + dz;
       if (x < 1 || z < 1 || x >= WX - 1 || z >= WZ - 1) continue;
 
       const angle = Math.atan2(dz, dx);
       const dist = Math.hypot(dx, dz);
-      const radius = island.r * (0.88 + 0.07 * Math.sin(angle * 3 + phase[0]) + 0.05 * Math.sin(angle * 5 + phase[1]));
+      const radius = isle.r * (0.88 + 0.07 * Math.sin(angle * 3 + phase[0]) + 0.05 * Math.sin(angle * 5 + phase[1]));
       if (dist > radius) continue;
 
       const edge = Math.min(1, dist / radius);
-      // Hills of one to three blocks, gentler toward the rim so the edge stays readable.
       const hill = Math.round((valueNoise2(x, z, 5.5, 21) - 0.5) * 3.2 * (1 - edge * 0.5));
-      const top = Math.min(WY - 7, island.top - Math.round(edge * edge * 2.6) + hill);
-      // The rock tapers to a wedge underneath: deepest at the middle, a ledge at the rim.
-      const thickness = 2 + Math.round(Math.pow(1 - edge, 1.25) * (island.thick + 4));
+      const top = Math.min(WY - 7, isle.top - Math.round(edge * edge * 2.6) + hill);
+      const thickness = 2 + Math.round(Math.pow(1 - edge, 1.25) * (isle.thick + 4));
       const bottom = Math.max(2, top - thickness + 1);
-      const sandy = valueNoise2(x, z, 3.2, 71) > 0.76;
+      lowest = Math.min(lowest, bottom);
+      const sandy = valueNoise2(x, z, 3.2, 71) > 0.78;
 
       for (let y = bottom; y <= top; y += 1) {
         const depth = top - y;
         let id;
-        if (depth === 0) {
-          id = sandy ? SAND : GRASS;
-        } else if (depth >= thickness - 2) {
-          // The open underside is rock and root-earth, never a green stripe.
-          id = weightedPick(rng, UNDERSIDE_MIX);
-        } else if (depth <= 2) {
-          id = weightedPick(rng, STONE_MIX) === STONE && rng() < 0.35 ? STONE : DIRT;
-        } else {
-          id = weightedPick(rng, STONE_MIX);
-        }
+        if (depth === 0) id = sandy ? SAND : GRASS;
+        else if (depth >= thickness - 2) id = weightedPick(rng, UNDERSIDE_MIX);
+        else if (depth <= 2) id = weightedPick(rng, STONE_MIX) === STONE && rng() < 0.35 ? STONE : DIRT;
+        else id = weightedPick(rng, STONE_MIX);
         world[cellIndex(x, y, z)] = id;
       }
     }
   }
+  isle.bottomY = lowest;
 }
 
-function plantTrees(island, rng) {
-  const count = island.r >= 13 ? 4 + Math.floor(rng() * 2) : island.r >= 10 ? 2 + Math.floor(rng() * 2) : 0;
-  let planted = 0;
-  for (let attempt = 0; attempt < 600 && planted < count; attempt += 1) {
-    const angle = rng() * TAU;
-    const reach = Math.sqrt(rng()) * island.r * 0.7;
-    const x = island.cx + Math.round(Math.cos(angle) * reach);
-    const z = island.cz + Math.round(Math.sin(angle) * reach);
-    if (x < 2 || z < 2 || x >= WX - 2 || z >= WZ - 2) continue;
-    if (island.id === 0 && Math.hypot(x - island.cx, z - island.cz) < 4.5) continue; // keep the spawn open
-
-    let surface = -1;
-    for (let y = WY - 1; y >= 0; y -= 1) {
-      if (solid(x, y, z)) { surface = y; break; }
-    }
-    if (surface < 0 || blockAt(x, surface, z) !== GRASS || solid(x, surface + 1, z)) continue;
-
-    let flat = true;
-    for (let ox = -1; ox <= 1 && flat; ox += 1) {
-      for (let oz = -1; oz <= 1 && flat; oz += 1) {
-        if (blockAt(x + ox, surface, z + oz) !== GRASS) flat = false;
-      }
-    }
-    if (!flat) continue;
-    planted += 1;
-
-    const height = 4 + Math.floor(rng() * 3);
-    for (let i = 1; i <= height; i += 1) world[cellIndex(x, surface + i, z)] = WOOD;
-    const crown = surface + height;
-    for (let ly = -1; ly <= 2; ly += 1) {
-      const spread = ly <= 0 ? 2 : 1;
-      for (let lz = -spread; lz <= spread; lz += 1) {
-        for (let lx = -spread; lx <= spread; lx += 1) {
-          if (Math.abs(lx) === spread && Math.abs(lz) === spread && rng() < 0.65) continue;
-          const xx = x + lx;
-          const zz = z + lz;
-          const yy = crown + ly;
-          if (xx < 1 || zz < 1 || xx >= WX - 1 || zz >= WZ - 1 || yy >= WY - 1) continue;
-          if (world[cellIndex(xx, yy, zz)] !== AIR) continue;
-          world[cellIndex(xx, yy, zz)] = LEAVES;
-        }
-      }
-    }
-  }
-}
-
-// Ore lives only on the open underside of an island, three to five blocks to a cluster, so a seam
-// reads as a seam from across the archipelago instead of a sprinkle of single dots.
-function seedClusters(island, rng, crystals) {
+// Ore lives only on the open underside of an isle, three to five blocks to a cluster, so a seam
+// reads as a seam from across the continent instead of a sprinkle of single dots.
+function seedClusters(isle, rng, crystals) {
   const shells = [];
-  const span = Math.ceil(island.r * 1.06) + 1;
+  const span = Math.ceil(isle.r * 1.06) + 1;
   for (let dz = -span; dz <= span; dz += 1) {
     for (let dx = -span; dx <= span; dx += 1) {
-      const x = island.cx + dx;
-      const z = island.cz + dz;
+      const x = isle.cx + dx;
+      const z = isle.cz + dz;
       if (x < 1 || z < 1 || x >= WX - 1 || z >= WZ - 1) continue;
-      if (Math.hypot(dx, dz) > island.r + 2) continue;
+      if (Math.hypot(dx, dz) > isle.r + 2) continue;
       for (let y = 2; y < WY - 1; y += 1) {
         const id = blockAt(x, y, z);
         if (id === AIR || id === BEDROCK || id === CRYSTAL) continue;
@@ -317,15 +422,15 @@ function seedClusters(island, rng, crystals) {
 
   const used = new Set();
   const seeds = [];
-  const clusters = 2 + (island.r >= 11 ? 1 : 0);
+  const clusters = 3;
   for (let c = 0; c < clusters; c += 1) {
     let start = -1;
-    for (let attempt = 0; attempt < 160 && start < 0; attempt += 1) {
+    for (let attempt = 0; attempt < 200 && start < 0; attempt += 1) {
       const candidate = Math.floor(rng() * shells.length);
       if (used.has(candidate)) continue;
-      const [, , z] = shells[candidate];
       const x = shells[candidate][0];
-      if (seeds.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < 4)) continue;
+      const z = shells[candidate][2];
+      if (seeds.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < 4.5)) continue;
       start = candidate;
     }
     if (start < 0) break;
@@ -358,29 +463,60 @@ function seedClusters(island, rng, crystals) {
       sumZ += z;
       lowY = Math.min(lowY, y);
     }
-    island.clusters.push({ x: sumX / cluster.length + 0.5, z: sumZ / cluster.length + 0.5, y: lowY });
+    isle.clusters.push({ x: sumX / cluster.length + 0.5, z: sumZ / cluster.length + 0.5, y: lowY });
   }
+}
+
+// ---------------------------------------------------------------- world generation
+
+function findSpawn() {
+  // East of the wood, on the plain above the river: the first view is water, trees and open sky.
+  const cx = 72;
+  const cz = 58;
+  for (let ring = 0; ring < 44; ring += 1) {
+    for (let dz = -ring; dz <= ring; dz += 1) {
+      for (let dx = -ring; dx <= ring; dx += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+        const x = cx + dx;
+        const z = cz + dz;
+        if (x < 8 || z < 8 || x >= WX - 8 || z >= WZ - 8) continue;
+        const plan = columnPlan(x, z);
+        if (plan.water) continue;
+        if (riverDistance(x, z) < riverHalfWidth(x) + 5) continue;
+        const top = plan.top;
+        if (top < 5) continue;
+        if (blockAt(x, top, z) !== GRASS) continue;
+        if (solid(x, top + 1, z)) continue;
+        return { x: x + 0.5, z: z + 0.5, top };
+      }
+    }
+  }
+  return { x: WX / 2 + 0.5, z: WZ / 2 + 0.5, top: Math.max(4, columnPlan(WX / 2, WZ / 2).top) };
 }
 
 function generateWorld(seed) {
   world.fill(AIR);
   const rng = makeRng(seed);
-  const islands = planIslands(rng);
+
+  buildLand(rng);
+  const forest = plantForest(rng);
+  const isles = planSkyIsles(rng);
   const crystals = [];
 
-  for (const island of islands) buildIsland(island, rng);
-  for (const island of islands) plantTrees(island, rng);
-  for (const island of islands) seedClusters(island, rng, crystals);
+  for (const isle of isles) buildIsle(isle, rng);
+  for (const isle of isles) seedClusters(isle, rng, crystals);
 
-  for (const island of islands) {
-    let surface = island.top;
+  for (const isle of isles) {
+    let surface = isle.top;
     for (let y = WY - 1; y >= 0; y -= 1) {
-      if (blockAt(island.cx, y, island.cz) !== AIR) { surface = y; break; }
+      if (blockAt(isle.cx, y, isle.cz) !== AIR) { surface = y; break; }
     }
-    island.topY = surface + 1;
+    isle.topY = surface + 1;
   }
 
-  return { islands, crystals };
+  const spawn = findSpawn();
+  const river = { x: FOREST_CX, z: riverCenterZ(FOREST_CX), hw: riverHalfWidth(FOREST_CX) };
+  return { isles, crystals, spawn, forest: { cx: FOREST_CX, cz: FOREST_CZ, trees: forest }, river };
 }
 
 // ---------------------------------------------------------------- atlas
@@ -393,7 +529,7 @@ function makeAtlas() {
   canvas.width = TILE_PX * ATLAS_COLUMNS;
   canvas.height = TILE_PX;
   const g = canvas.getContext('2d');
-  const clamp = (n) => Math.max(0, Math.min(255, Math.round(n)));
+  const clampByte = (n) => Math.max(0, Math.min(255, Math.round(n)));
   const shade = (colour, factor) => [colour[0] * factor, colour[1] * factor, colour[2] * factor];
 
   const paint = (tile, colourAt) => {
@@ -402,7 +538,7 @@ function makeAtlas() {
     for (let y = 0; y < TILE_PX; y += 1) {
       for (let x = 0; x < TILE_PX; x += 1) {
         const [r, gr, b] = colourAt(x, y, rng());
-        g.fillStyle = `rgb(${clamp(r)},${clamp(gr)},${clamp(b)})`;
+        g.fillStyle = `rgb(${clampByte(r)},${clampByte(gr)},${clampByte(b)})`;
         g.fillRect(ox + x, y, 1, 1);
       }
     }
@@ -468,6 +604,41 @@ atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
 atlasTexture.colorSpace = THREE.SRGBColorSpace;
 atlasTexture.anisotropy = 4;
 
+// A small rolling-water sheet, scrolled along the river so the surface never looks frozen.
+function makeWaterTexture() {
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#2e79b8';
+  g.fillRect(0, 0, size, size);
+  const rng = makeRng(4242);
+  for (let i = 0; i < 90; i += 1) {
+    const x = Math.floor(rng() * size);
+    const y = Math.floor(rng() * size);
+    const light = rng() > 0.45;
+    g.fillStyle = light ? 'rgba(150, 215, 250, 0.35)' : 'rgba(20, 70, 120, 0.35)';
+    g.fillRect(x, y, 2 + Math.floor(rng() * 3), 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  return tex;
+}
+
+const waterTexture = makeWaterTexture();
+const waterMaterial = new THREE.MeshLambertMaterial({
+  map: waterTexture,
+  color: 0x8fc9f0,
+  transparent: true,
+  opacity: 0.66,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  vertexColors: true,
+});
+
 // ---------------------------------------------------------------- meshing
 
 const SX = 16;
@@ -523,6 +694,10 @@ function buildSection(sx, sy, sz) {
   const glowNormals = [];
   const glowUvs = [];
   const glowColours = [];
+  const waterPositions = [];
+  const waterNormals = [];
+  const waterUvs = [];
+  const waterColours = [];
 
   const x0 = sx * SX;
   const y0 = sy * SY;
@@ -533,6 +708,35 @@ function buildSection(sx, sy, sz) {
       for (let x = x0; x < x0 + SX; x += 1) {
         const id = world[cellIndex(x, y, z)];
         if (id === AIR) continue;
+
+        if (id === WATER) {
+          for (let f = 0; f < 6; f += 1) {
+            const face = FACES[f];
+            const neighbour = blockAt(x + face.n[0], y + face.n[1], z + face.n[2]);
+            if (neighbour === WATER || (neighbour !== AIR && neighbour !== WATER)) continue;
+
+            const quad = [];
+            for (let corner = 0; corner < 4; corner += 1) {
+              const i = corner === 1 || corner === 2 ? 1 : 0;
+              const j = corner >= 2 ? 1 : 0;
+              const px = x + face.o[0] + face.u[0] * i + face.v[0] * j;
+              const py = y + face.o[1] + face.u[1] * i + face.v[1] * j;
+              const pz = z + face.o[2] + face.u[2] * i + face.v[2] * j;
+              const tu = face.n[1] === 0 ? (px + pz) * 0.22 : px * 0.22;
+              const tv = face.n[1] === 0 ? py * 0.22 : pz * 0.22;
+              quad.push([px, py, pz, face.shade * 0.98, tu, tv]);
+            }
+            for (const index of face.winding) {
+              const [px, py, pz, light, tu, tv] = quad[index];
+              waterPositions.push(px, py, pz);
+              waterNormals.push(face.n[0], face.n[1], face.n[2]);
+              waterUvs.push(tu, tv);
+              waterColours.push(light, light, light);
+            }
+          }
+          continue;
+        }
+
         const glow = id === CRYSTAL;
 
         for (let f = 0; f < 6; f += 1) {
@@ -591,14 +795,9 @@ function buildSection(sx, sy, sz) {
 
   const key = sectionKey(sx, sy, sz);
   const existing = sections.get(key);
-  if (existing) {
-    scene.remove(existing.solid);
-    scene.remove(existing.glow);
-    if (existing.solid) existing.solid.geometry.dispose();
-    if (existing.glow) existing.glow.geometry.dispose();
-  }
+  if (existing) removeSection(key, existing);
 
-  const record = { solid: null, glow: null };
+  const record = { solid: null, glow: null, water: null };
 
   if (positions.length) {
     const geometry = new THREE.BufferGeometry();
@@ -624,7 +823,29 @@ function buildSection(sx, sy, sz) {
     scene.add(mesh);
   }
 
+  if (waterPositions.length) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(waterPositions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(waterNormals, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(waterUvs, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(waterColours, 3));
+    const mesh = new THREE.Mesh(geometry, waterMaterial);
+    mesh.matrixAutoUpdate = false;
+    mesh.renderOrder = 2;
+    record.water = mesh;
+    scene.add(mesh);
+  }
+
   sections.set(key, record);
+}
+
+function removeSection(key, record) {
+  for (const mesh of [record.solid, record.glow, record.water]) {
+    if (!mesh) continue;
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+  }
+  sections.delete(key);
 }
 
 function markDirty(x, y, z) {
@@ -642,12 +863,7 @@ function markDirty(x, y, z) {
 }
 
 function rebuildAll() {
-  for (const record of sections.values()) {
-    scene.remove(record.solid);
-    scene.remove(record.glow);
-    if (record.solid) record.solid.geometry.dispose();
-    if (record.glow) record.glow.geometry.dispose();
-  }
+  for (const [key, record] of Array.from(sections.entries())) removeSection(key, record);
   sections.clear();
   for (let sy = 0; sy < NSY; sy += 1) {
     for (let sz = 0; sz < NSZ; sz += 1) {
@@ -662,20 +878,19 @@ function rebuildAll() {
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-// Flat, saturated output: the point is a bright blocky world, not a filmic one.
 renderer.toneMapping = THREE.NoToneMapping;
 
 const scene = new THREE.Scene();
 const DAY_FOG = new THREE.Color(0xcbe8fb);
-scene.fog = new THREE.Fog(DAY_FOG.clone(), 130, 360);
+scene.fog = new THREE.Fog(DAY_FOG.clone(), 160, 460);
 
-const camera = new THREE.PerspectiveCamera(74, 1, 0.08, 700);
+const camera = new THREE.PerspectiveCamera(74, 1, 0.08, 900);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
 
 const DAY = { zenith: new THREE.Color(0x3a8ee6), horizon: new THREE.Color(0xd6efff), ground: new THREE.Color(0x9cc4d8) };
 const DUSK = { zenith: new THREE.Color(0x241046), horizon: new THREE.Color(0x9a5ad8), ground: new THREE.Color(0x30144f) };
 
-// One sun and one moon share a single slow orbit, driven by elapsed time alone: a flip turns the
-// world over without spinning either body around the camera.
 const START_SUN_DIR = new THREE.Vector3(0.5, 0.62, -0.6).normalize();
 const SUN_ELEVATION = Math.asin(START_SUN_DIR.y);
 const MOON_ELEVATION = 0.36;
@@ -721,11 +936,11 @@ const skyMaterial = new THREE.ShaderMaterial({
     }
   `,
 });
-const skyDome = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 20), skyMaterial);
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 32, 20), skyMaterial);
 skyDome.frustumCulled = false;
 scene.add(skyDome);
 
-const ambient = new THREE.AmbientLight(0xcfe6f7, 0.5);
+const ambient = new THREE.AmbientLight(0xcfe6f7, 0.55);
 scene.add(ambient);
 
 const hemi = new THREE.HemisphereLight(0xd9efff, 0x9aa885, 1.15);
@@ -765,7 +980,7 @@ const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
   toneMapped: false,
 }));
 sunSprite.scale.set(44, 44, 1);
-sunSprite.position.copy(skyUniforms.sunDir.value).multiplyScalar(330);
+sunSprite.position.copy(skyUniforms.sunDir.value).multiplyScalar(380);
 sunSprite.name = 'sun';
 scene.add(sunSprite);
 
@@ -780,10 +995,7 @@ moonSprite.scale.set(26, 26, 1);
 moonSprite.name = 'moon';
 scene.add(moonSprite);
 
-// Blocky white clouds, one deck above the islands; when the view turns over they are below instead.
-// Lit rather than flat: the sun picks their tops out and their shaded sides keep them from reading as
-// white paper against the sky. Each bank is a tall central lump with smaller puffs piled around it, so
-// the silhouette stays lumpy from below as well as from the side.
+// Blocky white clouds, one deck above the isles; when the view turns over they are below instead.
 const clouds = new THREE.Group();
 const cloudMaterial = new THREE.MeshLambertMaterial({
   color: 0xf2f9ff,
@@ -792,9 +1004,9 @@ const cloudMaterial = new THREE.MeshLambertMaterial({
 });
 const cloudRng = makeRng(9182);
 for (let bank = 0; bank < 22; bank += 1) {
-  const bx = -40 + cloudRng() * 150;
-  const bz = -40 + cloudRng() * 150;
-  const by = 44 + cloudRng() * 8;
+  const bx = -40 + cloudRng() * 200;
+  const bz = -40 + cloudRng() * 200;
+  const by = 60 + cloudRng() * 8;
   const puffs = 5 + Math.floor(cloudRng() * 4);
   for (let i = 0; i < puffs; i += 1) {
     const core = i === 0;
@@ -814,11 +1026,6 @@ for (let bank = 0; bank < 22; bank += 1) {
 }
 scene.add(clouds);
 
-const glowTexture = radialTexture('rgba(180, 255, 250, 0.95)', 'rgba(70, 220, 220, 0.35)');
-const softTexture = radialTexture('rgba(255, 255, 255, 0.95)', 'rgba(190, 150, 255, 0.4)');
-const crystalGlows = [];
-const crystalLights = [];
-
 function radialTexture(inner, outer, softness = 1) {
   const size = 128;
   const c = document.createElement('canvas');
@@ -835,7 +1042,229 @@ function radialTexture(inner, outer, softness = 1) {
   return tex;
 }
 
+const glowTexture = radialTexture('rgba(180, 255, 250, 0.95)', 'rgba(70, 220, 220, 0.35)');
+const softTexture = radialTexture('rgba(255, 255, 255, 0.95)', 'rgba(190, 150, 255, 0.4)');
+const crystalGlows = [];
+const crystalLights = [];
+
+// ---------------------------------------------------------------- river life
+
+const riverLife = new THREE.Group();
+scene.add(riverLife);
+const fishes = [];
+
+function buildRiverLife(seed) {
+  clearRiverLife();
+  const rng = makeRng((seed ^ 0x5eed) >>> 0);
+
+  const bladeGeo = new THREE.BoxGeometry(0.07, 1, 0.07);
+  bladeGeo.translate(0, 0.5, 0);
+  const grassMat = new THREE.MeshLambertMaterial({ color: 0x2f8a44 });
+  const blades = [];
+  const bladeColours = [];
+
+  const coralGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+  const coralMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const coralBoxes = [];
+  const coralColours = [];
+  const coralPalette = [0xff87ab, 0xffb26b, 0x63e5d6, 0xf2f08a, 0xd08bff];
+
+  for (let x = 3; x < WX - 3; x += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const hw = riverHalfWidth(x);
+      const z = Math.round(riverCenterZ(x) + (rng() * 2 - 1) * (hw - 1));
+      if (blockAt(x, RIVER_TOP, z) !== WATER) continue;
+
+      if (rng() < 0.55) {
+        const clump = 3 + Math.floor(rng() * 3);
+        for (let i = 0; i < clump; i += 1) {
+          const height = 0.7 + rng() * 1.5;
+          const matrix = new THREE.Matrix4();
+          matrix.makeTranslation(
+            x + 0.5 + (rng() - 0.5) * 0.7,
+            RIVER_BED + 1.01,
+            z + 0.5 + (rng() - 0.5) * 0.7,
+          );
+          const scale = new THREE.Matrix4().makeScale(1 + rng() * 0.5, height, 1 + rng() * 0.5);
+          const tilt = new THREE.Matrix4().makeRotationZ((rng() - 0.5) * 0.35);
+          matrix.multiply(scale).multiply(tilt);
+          blades.push(matrix);
+          bladeColours.push(new THREE.Color(0.18 + rng() * 0.2, 0.5 + rng() * 0.25, 0.2 + rng() * 0.1));
+        }
+      }
+
+      if (rng() < 0.22) {
+        const pieces = 3 + Math.floor(rng() * 4);
+        const colour = new THREE.Color(coralPalette[Math.floor(rng() * coralPalette.length)]);
+        for (let i = 0; i < pieces; i += 1) {
+          const matrix = new THREE.Matrix4();
+          matrix.makeTranslation(
+            x + 0.5 + (rng() - 0.5) * 0.75,
+            RIVER_BED + 1.08 + rng() * 0.5,
+            z + 0.5 + (rng() - 0.5) * 0.75,
+          );
+          const scale = new THREE.Matrix4().makeScale(0.7 + rng() * 1.1, 0.7 + rng() * 2.2, 0.7 + rng() * 1.1);
+          matrix.multiply(scale);
+          coralBoxes.push(matrix);
+          coralColours.push(colour.clone().multiplyScalar(0.8 + rng() * 0.35));
+        }
+      }
+    }
+  }
+
+  const grass = new THREE.InstancedMesh(bladeGeo, grassMat, Math.max(1, blades.length));
+  blades.forEach((matrix, i) => {
+    grass.setMatrixAt(i, matrix);
+    grass.setColorAt(i, bladeColours[i]);
+  });
+  grass.instanceMatrix.needsUpdate = true;
+  if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
+  grass.count = blades.length;
+  grass.frustumCulled = false;
+  riverLife.add(grass);
+
+  const coral = new THREE.InstancedMesh(coralGeo, coralMat, Math.max(1, coralBoxes.length));
+  coralBoxes.forEach((matrix, i) => {
+    coral.setMatrixAt(i, matrix);
+    coral.setColorAt(i, coralColours[i]);
+  });
+  coral.instanceMatrix.needsUpdate = true;
+  if (coral.instanceColor) coral.instanceColor.needsUpdate = true;
+  coral.count = coralBoxes.length;
+  coral.frustumCulled = false;
+  riverLife.add(coral);
+
+  // Twenty-four voxel fish: cod are sandy with a pale belly, salmon run rose-pink.
+  const fishGeos = {
+    body: new THREE.BoxGeometry(0.7, 0.3, 0.26),
+    head: new THREE.BoxGeometry(0.22, 0.24, 0.22),
+    tail: new THREE.BoxGeometry(0.06, 0.26, 0.3),
+    fin: new THREE.BoxGeometry(0.26, 0.05, 0.03),
+    eye: new THREE.BoxGeometry(0.03, 0.06, 0.04),
+  };
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x14161c });
+  const fishMats = {
+    cod: {
+      body: new THREE.MeshLambertMaterial({ color: 0xc7a06a }),
+      belly: new THREE.MeshLambertMaterial({ color: 0xefe0bf }),
+      fin: new THREE.MeshLambertMaterial({ color: 0x9c7a45 }),
+    },
+    salmon: {
+      body: new THREE.MeshLambertMaterial({ color: 0xe0735a }),
+      belly: new THREE.MeshLambertMaterial({ color: 0xf7c3b1 }),
+      fin: new THREE.MeshLambertMaterial({ color: 0xb95340 }),
+    },
+  };
+
+  for (let i = 0; i < 24; i += 1) {
+    const kind = rng() < 0.45 ? 'salmon' : 'cod';
+    const mats = fishMats[kind];
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(fishGeos.body, mats.body);
+    body.scale.y = 0.95;
+    group.add(body);
+    const head = new THREE.Mesh(fishGeos.head, mats.body);
+    head.position.x = 0.44;
+    group.add(head);
+    const belly = new THREE.Mesh(fishGeos.body, mats.belly);
+    belly.scale.set(0.92, 0.45, 0.86);
+    belly.position.y = -0.1;
+    group.add(belly);
+    const tail = new THREE.Mesh(fishGeos.tail, mats.fin);
+    tail.position.x = -0.42;
+    const tailPivot = new THREE.Group();
+    tailPivot.position.x = -0.36;
+    tail.position.x = -0.06;
+    tailPivot.add(tail);
+    group.add(tailPivot);
+    const fin = new THREE.Mesh(fishGeos.fin, mats.fin);
+    fin.position.set(0, 0.18, 0);
+    group.add(fin);
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(fishGeos.eye, eyeMat);
+      eye.position.set(0.5, 0.05, side * 0.1);
+      group.add(eye);
+    }
+    group.scale.setScalar(1.05 + rng() * 0.35);
+    group.traverse((node) => { if (node.isMesh) node.frustumCulled = false; });
+    riverLife.add(group);
+
+    const homeX = 6 + rng() * (WX - 12);
+    const hw = riverHalfWidth(homeX);
+    fishes.push({
+      group,
+      tail: tailPivot,
+      homeX,
+      offset: (rng() * 2 - 1) * (hw - 1.2),
+      range: 1.8 + rng() * 3.4,
+      speed: 0.35 + rng() * 0.5,
+      phase: rng() * TAU,
+      baseY: RIVER_BED + 1.5 + rng() * 2.2,
+      bobPhase: rng() * TAU,
+    });
+  }
+}
+
+function clearRiverLife() {
+  while (riverLife.children.length) {
+    const child = riverLife.children.pop();
+    riverLife.remove(child);
+    child.traverse((node) => {
+      if (node.geometry) node.geometry.dispose();
+      if (node.material && node.material !== waterMaterial) node.material.dispose();
+    });
+  }
+  fishes.length = 0;
+}
+
+function updateRiverLife(dt, elapsed) {
+  waterTexture.offset.x = (elapsed * 0.012) % 1;
+  waterTexture.offset.y = Math.sin(elapsed * 0.35) * 0.02;
+  for (const fish of fishes) {
+    const t = elapsed * fish.speed + fish.phase;
+    const x = fish.homeX + Math.sin(t) * fish.range;
+    const z = riverCenterZ(x) + fish.offset;
+    const dx = Math.cos(t) * fish.range * fish.speed;
+    const slope = (riverCenterZ(x + 0.4) - riverCenterZ(x - 0.4)) / 0.8;
+    const dz = slope * dx;
+    const y = fish.baseY + Math.sin(elapsed * 1.6 + fish.bobPhase) * 0.28;
+    fish.group.position.set(x, y, z);
+    if (Math.abs(dx) + Math.abs(dz) > 1e-4) fish.group.rotation.y = Math.atan2(-dz, dx);
+    fish.tail.rotation.y = Math.sin(elapsed * 9 + fish.phase) * 0.55;
+  }
+}
+
 // ---------------------------------------------------------------- the player's body
+
+function makePickaxeModel(headColour) {
+  const group = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.72, 0.07), new THREE.MeshLambertMaterial({ color: 0x8a6238 }));
+  handle.position.y = 0.28;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.1), new THREE.MeshLambertMaterial({ color: headColour }));
+  head.position.y = 0.62;
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.13, 0.13), new THREE.MeshLambertMaterial({ color: headColour }));
+  tip.position.set(0.22, 0.6, 0);
+  const tip2 = tip.clone();
+  tip2.position.x = -0.22;
+  group.add(handle, head, tip, tip2);
+  group.rotation.set(0.5, 0, 0.18);
+  group.position.set(0, -0.68, 0.06);
+  return group;
+}
+
+function makeAxeModel(headColour) {
+  const group = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.78, 0.07), new THREE.MeshLambertMaterial({ color: 0x8a6238 }));
+  handle.position.y = 0.3;
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.3), new THREE.MeshLambertMaterial({ color: headColour }));
+  blade.position.set(0.03, 0.62, 0.04);
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.3, 0.06), new THREE.MeshLambertMaterial({ color: 0xd7e2ea }));
+  edge.position.set(0.11, 0.62, 0.04);
+  group.add(handle, blade, edge);
+  group.rotation.set(0.5, 0, 0.18);
+  group.position.set(0, -0.68, 0.06);
+  return group;
+}
 
 function buildBody() {
   const group = new THREE.Group();
@@ -844,7 +1273,6 @@ function buildBody() {
   const trousers = new THREE.MeshLambertMaterial({ color: 0x39414f });
   const hair = new THREE.MeshLambertMaterial({ color: 0x40301f });
   const boot = new THREE.MeshLambertMaterial({ color: 0x2b2620 });
-  const metal = new THREE.MeshLambertMaterial({ color: 0xa9b4bd });
 
   const part = (w, h, d, material, x, y, z) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
@@ -880,27 +1308,44 @@ function buildBody() {
   armLeft.rotation.x = 0.12;
   armRight.rotation.x = -0.35;
 
-  // A pickaxe in the right hand: amberwood handle, ridgestone head.
-  const pick = new THREE.Group();
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.72, 0.07), new THREE.MeshLambertMaterial({ color: 0x8a6238 }));
-  handle.position.y = 0.28;
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.1), metal);
-  head.position.y = 0.62;
-  pick.add(handle, head);
+  const pick = makePickaxeModel(0xa9b4bd);
+  const axe = makeAxeModel(0xa9b4bd);
   pick.position.set(0, -0.68, 0.06);
-  pick.rotation.set(0.5, 0, 0.18);
-  armRight.add(pick);
+  axe.position.set(0, -0.68, 0.06);
+  armRight.add(pick, axe);
 
   group.traverse((node) => {
     if (node.isMesh) node.frustumCulled = false;
   });
   group.visible = false;
   scene.add(group);
-  return { group, armRight };
+  return { group, armRight, pick, axe };
 }
 
 const body = buildBody();
 const avatar = body.group;
+
+// The first-person tool sits in the camera's own frame, so it stays in the same corner of the
+// screen whichever way gravity is pulling.
+const viewModel = new THREE.Group();
+viewModel.position.set(0.55, -0.72, -0.85);
+viewModel.rotation.set(0.06, -0.3, 0.04);
+const viewPick = makePickaxeModel(0xa9b4bd);
+const viewAxe = makeAxeModel(0xa9b4bd);
+const viewBlock = new THREE.Group();
+const viewBlockMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(0.34, 0.34, 0.34),
+  new THREE.MeshLambertMaterial({ color: 0x866042 }),
+);
+viewBlock.add(viewBlockMesh);
+for (const held of [viewPick, viewAxe]) {
+  held.position.set(0, 0, 0);
+  held.rotation.set(0.28, -0.3, 0.5);
+  held.scale.setScalar(0.8);
+}
+viewBlock.scale.setScalar(1);
+viewModel.add(viewPick, viewAxe, viewBlock);
+camera.add(viewModel);
 
 // ---------------------------------------------------------------- player
 
@@ -909,10 +1354,10 @@ const HALF_HEIGHT = 0.9;
 const PROBE = 0.06;
 
 const player = {
-  pos: new THREE.Vector3(32.5, 40, 32.5),
+  pos: new THREE.Vector3(56.5, 40, 70.5),
   vel: new THREE.Vector3(),
-  yaw: 0.6,
-  pitch: -0.12,
+  yaw: -1.2,
+  pitch: -0.1,
   grounded: false,
   fallDistance: 0,
   invulnerable: 0,
@@ -927,18 +1372,21 @@ const state = {
   shards: 0,
   blocksMined: 0,
   blocksPlaced: 0,
-  pickaxe: 0,
+  pickaxeTier: 1,
+  axeTier: 1,
+  selected: 0,
   inverted: false,
   flipTimer: FLIP_PERIOD,
   warning: false,
   bestScore: 0,
   seed: 0,
-  spawn: new THREE.Vector3(32.5, 40, 32.5),
+  spawn: new THREE.Vector3(56.5, 40, 70.5),
   message: '',
   messageTimer: 0,
   craftOpen: false,
   mining: { x: -1, y: -1, z: -1, progress: 0 },
   shake: 0,
+  swing: 0,
   push: new THREE.Vector3(),
   pushTimer: 0,
 };
@@ -946,30 +1394,33 @@ const state = {
 let gSign = -1; // -1 pulls down (normal), +1 pulls up (inverted)
 let flipMix = 0;
 let seedValue = 1;
-let islands = [];
+let isles = [];
 let crystalsInWorld = [];
 let wisps = [];
+let forestInfo = { cx: FOREST_CX, cz: FOREST_CZ };
 
-const hotbar = [
-  { id: DIRT, count: 10 },
-  { id: STONE, count: 8 },
-  { id: WOOD, count: 6 },
-  { id: SAND, count: 6 },
-  { id: LEAVES, count: 6 },
-  { id: GRASS, count: 4 },
-  { id: AIR, count: 0 },
-  { id: AIR, count: 0 },
-  { id: AIR, count: 0 },
-];
-let selectedSlot = 0;
+const emptySlot = () => ({ kind: 'block', id: AIR, count: 0 });
+
+function freshHotbar() {
+  return [
+    { kind: 'tool', tool: 'pickaxe' },
+    { kind: 'tool', tool: 'axe' },
+    emptySlot(), emptySlot(), emptySlot(), emptySlot(), emptySlot(), emptySlot(), emptySlot(),
+  ];
+}
+
+let hotbar = freshHotbar();
+
+function selectedSlotData() {
+  return hotbar[state.selected];
+}
 
 function slotFor(id) {
-  let slot = hotbar.findIndex((s) => s.id === id && s.count > 0);
-  if (slot >= 0) return slot;
-  slot = hotbar.findIndex((s) => s.id === AIR || s.count === 0);
-  if (slot >= 0) {
-    hotbar[slot] = { id, count: 0 };
-    return slot;
+  for (let i = 2; i < 9; i += 1) {
+    if (hotbar[i].id === id && hotbar[i].count > 0) return i;
+  }
+  for (let i = 2; i < 9; i += 1) {
+    if (hotbar[i].id === AIR || hotbar[i].count === 0) return i;
   }
   return -1;
 }
@@ -986,14 +1437,16 @@ function addBlockToHotbar(id) {
 }
 
 function countOf(id) {
-  return hotbar.reduce((total, slot) => total + (slot.id === id ? slot.count : 0), 0);
+  let total = 0;
+  for (const slot of hotbar) if (slot.kind === 'block' && slot.id === id) total += slot.count;
+  return total;
 }
 
 function spend(id, amount) {
   let left = amount;
   for (const slot of hotbar) {
     if (left <= 0) break;
-    if (slot.id !== id) continue;
+    if (slot.kind !== 'block' || slot.id !== id) continue;
     const used = Math.min(slot.count, left);
     slot.count -= used;
     left -= used;
@@ -1001,6 +1454,20 @@ function spend(id, amount) {
   }
   renderHotbar();
   return left === 0;
+}
+
+function currentTool() {
+  const slot = selectedSlotData();
+  return slot && slot.kind === 'tool' ? slot.tool : 'hand';
+}
+
+function toolMultiplier(id) {
+  const tool = currentTool();
+  const tier = tool === 'pickaxe' ? state.pickaxeTier : state.axeTier;
+  const speed = tier >= 2 ? 4 : 2.2;
+  if (id === WOOD && tool === 'axe') return speed;
+  if ((id === STONE || id === CRYSTAL || id === UNDER) && tool === 'pickaxe') return speed;
+  return 1;
 }
 
 // ---------------------------------------------------------------- collision & movement
@@ -1023,7 +1490,6 @@ function collidesAt(x, y, z, halfHeight = HALF_HEIGHT) {
 }
 
 function touchesGround() {
-  // A thin slab just past the feet, on whichever side gravity pulls toward.
   const feetY = player.pos.y + gSign * HALF_HEIGHT;
   return collidesAt(player.pos.x, feetY + gSign * PROBE, player.pos.z, PROBE);
 }
@@ -1061,9 +1527,11 @@ function lookDirection() {
   ).normalize();
 }
 
+function inWater(x, y, z) {
+  return blockAt(Math.floor(x), Math.floor(y), Math.floor(z)) === WATER;
+}
+
 function updatePlayer(dt) {
-  // The body frame is built from the camera's own up, so W is always the way the screen faces and
-  // D always steps to the right of the screen, in either gravity.
   const up = bodyUp();
   const forward = new THREE.Vector3(Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   const right = new THREE.Vector3().crossVectors(forward, up);
@@ -1080,7 +1548,9 @@ function updatePlayer(dt) {
     .addScaledVector(right, wishX);
   if (wish.lengthSq() > 0) wish.normalize();
 
-  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? SPRINT_SPEED : WALK_SPEED;
+  const eye = eyePosition();
+  const swimming = inWater(eye.x, eye.y, eye.z);
+  const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? SPRINT_SPEED : WALK_SPEED) * (swimming ? 0.62 : 1);
   player.vel.x = wish.x * speed;
   player.vel.z = wish.z * speed;
 
@@ -1108,7 +1578,6 @@ function updatePlayer(dt) {
   moveAxis('z', player.vel.z * dt);
   moveAxis('y', player.vel.y * dt);
 
-  // A wisp's shove moves the body for a quarter second, about three blocks, then lets go.
   if (state.pushTimer > 0) {
     state.pushTimer = Math.max(0, state.pushTimer - dt);
     moveAxis('x', state.push.x * dt);
@@ -1121,14 +1590,12 @@ function updatePlayer(dt) {
   if (fell && !player.grounded) player.fallDistance += Math.abs(player.pos.y - beforeY);
 
   if (landed) {
-    if (player.fallDistance > 4) {
-      damagePlayer((player.fallDistance - 4) * 8, 'fall');
-    }
+    if (player.fallDistance > 4) damagePlayer((player.fallDistance - 4) * 8, 'fall');
     player.fallDistance = 0;
   }
   if (player.grounded) player.fallDistance = 0;
 
-  if (player.pos.y < -12 || player.pos.y > WY + 12) {
+  if (player.pos.y < -12 || player.pos.y > WY + 14) {
     damagePlayer(25, 'void', true);
     if (state.mode === 'play') respawn(false);
   }
@@ -1139,23 +1606,86 @@ function updatePlayer(dt) {
 
 function respawn(dead) {
   player.pos.copy(state.spawn);
-  player.pos.y += 0.02;
-  // With the sky turned over, the spawn's grassy top is a ceiling: come back under the home isle,
-  // on the face gravity now pulls toward, instead of being dragged straight up into the void.
-  if (gSign === 1) {
-    const cx = Math.floor(state.spawn.x);
-    const cz = Math.floor(state.spawn.z);
-    for (let y = 0; y < WY; y += 1) {
-      if (solid(cx, y, cz)) {
-        player.pos.y = y - HALF_HEIGHT - 0.02;
-        break;
-      }
-    }
-  }
   player.vel.set(0, 0, 0);
   player.fallDistance = 0;
-  player.grounded = true;
+  player.grounded = false;
+  if (gSign === 1) seatForGravity();
+  else player.pos.y += 0.02;
   if (dead) player.invulnerable = 2;
+}
+
+// ---------------------------------------------------------------- seating for gravity
+
+function solidAbove(x, z, fromY) {
+  for (let y = Math.max(0, fromY); y < WY; y += 1) if (solid(x, y, z)) return y;
+  return -1;
+}
+
+function solidBelow(x, z, fromY) {
+  for (let y = Math.min(WY - 1, fromY); y >= 0; y -= 1) if (solid(x, y, z)) return y;
+  return -1;
+}
+
+function spanLowColumn(x, y, z) {
+  let lo = y;
+  while (solid(x, lo - 1, z)) lo -= 1;
+  return lo;
+}
+
+function spanHighColumn(x, y, z) {
+  let hi = y;
+  while (solid(x, hi + 1, z)) hi += 1;
+  return hi;
+}
+
+function nearestIsland(x, z) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const isle of isles) {
+    const d = Math.hypot(isle.cx - x, isle.cz - z);
+    if (d < bestDist) { bestDist = d; best = isle; }
+  }
+  return bestDist < 60 ? best : null;
+}
+
+// The floor the player now stands on is whichever face of rock gravity pulls toward. When the sky
+// turns over, that floor is the underside of a sky isle: be set down under the nearest one.
+function seatForGravity() {
+  let cx = Math.floor(player.pos.x);
+  let cz = Math.floor(player.pos.z);
+  let moved = false;
+
+  if (gSign === 1) {
+    let y = solidAbove(cx, cz, Math.floor(player.pos.y + HALF_HEIGHT) + 1);
+    if (y < 0) {
+      const isle = nearestIsland(player.pos.x, player.pos.z);
+      if (isle) {
+        const dx = player.pos.x - isle.cx;
+        const dz = player.pos.z - isle.cz;
+        const len = Math.hypot(dx, dz) || 1;
+        const maxR = Math.max(2, isle.r - 3);
+        const k = Math.min(1, maxR / len);
+        player.pos.x = isle.cx + dx * k;
+        player.pos.z = isle.cz + dz * k;
+        cx = Math.floor(player.pos.x);
+        cz = Math.floor(player.pos.z);
+        y = solidAbove(cx, cz, Math.floor(player.pos.y + HALF_HEIGHT) + 1);
+        if (y < 0) y = solidAbove(cx, cz, 2);
+        moved = true;
+      }
+    }
+    if (y >= 0) {
+      player.pos.y = spanLowColumn(cx, y, cz) - HALF_HEIGHT - 0.02;
+    }
+  } else {
+    const y = solidBelow(cx, cz, Math.floor(player.pos.y - HALF_HEIGHT) - 1);
+    if (y >= 0) player.pos.y = spanHighColumn(cx, y, cz) + 1 + HALF_HEIGHT + 0.02;
+  }
+
+  player.vel.set(0, 0, 0);
+  player.fallDistance = 0;
+  player.grounded = false;
+  if (moved) toast('The sky pulls you under an isle');
 }
 
 // ---------------------------------------------------------------- targeting
@@ -1203,13 +1733,6 @@ function currentTarget() {
   return raycastVoxel(eyePosition(), lookDirection(), REACH);
 }
 
-function pickaxeMultiplier(id) {
-  if (id !== STONE && id !== CRYSTAL) return 1;
-  if (state.pickaxe === 2) return 4;
-  if (state.pickaxe === 1) return 2;
-  return 1;
-}
-
 // ---------------------------------------------------------------- mining & building
 
 let placeCooldown = 0;
@@ -1245,7 +1768,9 @@ function updateMining(dt) {
   state.mining.y = target.y;
   state.mining.z = target.z;
 
-  const total = def.hardness / pickaxeMultiplier(id);
+  if (mouse.left) state.swing = Math.min(1, state.swing + dt * 2.6);
+
+  const total = def.hardness / toolMultiplier(id);
   if (state.mining.progress >= total) {
     breakBlock(target.x, target.y, target.z);
     state.mining.progress = 0;
@@ -1277,17 +1802,16 @@ function breakBlock(x, y, z) {
 
 function placeBlock() {
   if (placeCooldown > 0 || state.mode !== 'play' || state.craftOpen) return;
+  const slot = selectedSlotData();
+  if (!slot || slot.kind !== 'block' || slot.id === AIR || slot.count <= 0) return;
   const target = currentTarget();
   if (!target) return;
-  const slot = hotbar[selectedSlot];
-  if (!slot || slot.id === AIR || slot.count <= 0) return;
   const x = target.x + target.nx;
   const y = target.y + target.ny;
   const z = target.z + target.nz;
   if (x < 0 || y < 0 || z < 0 || x >= WX || y >= WY || z >= WZ) return;
   if (solid(x, y, z)) return;
 
-  // Never seal the player inside a block.
   const p = player.pos;
   const overlaps =
     Math.abs(p.x - (x + 0.5)) < HALF_WIDTH + 0.5 &&
@@ -1301,7 +1825,7 @@ function placeBlock() {
   if (slot.count <= 0) slot.id = AIR;
   state.blocksPlaced += 1;
   placeCooldown = 0.18;
-  burst(x + 0.5, y + 0.5, z + 0.5, BLOCKS[blockAt(x, y, z)] ? BLOCKS[blockAt(x, y, z)].swatch : 0x866042, 7, 1.8);
+  burst(x + 0.5, y + 0.5, z + 0.5, BLOCKS[slot.id] ? BLOCKS[slot.id].swatch : 0x866042, 7, 1.8);
   soundPlace();
   renderHotbar();
   updateHud();
@@ -1312,25 +1836,12 @@ function placeBlock() {
 function flipGravity(manual) {
   if (state.mode !== 'play') return;
 
-  const feetY = player.pos.y + gSign * HALF_HEIGHT;
-  const span = solidColumnNear(player.pos.x, player.pos.z, feetY, gSign);
-
   gSign = -gSign;
   state.inverted = gSign === 1;
   state.flipTimer = FLIP_PERIOD;
   state.warning = false;
+  seatForGravity();
 
-  // The turn drags you through the rock you were on and onto its far face, so the island you stood
-  // on is still underfoot and the sky that was above is still above.
-  if (span) {
-    player.pos.y = state.inverted ? span.lo - HALF_HEIGHT - 0.001 : span.hi + 1 + HALF_HEIGHT + 0.001;
-    player.vel.y = 0;
-  } else {
-    player.vel.y = 0;
-  }
-
-  player.fallDistance = 0;
-  player.grounded = false;
   state.pushTimer = 0;
   state.shake = 0.45;
   soundFlip();
@@ -1338,36 +1849,12 @@ function flipGravity(manual) {
   updateHud();
 }
 
-function solidColumnNear(x, z, feetY, dir) {
-  const cx = Math.floor(x);
-  const cz = Math.floor(z);
-  const start = Math.floor(feetY - 0.001);
-  for (let step = 0; step <= 8; step += 1) {
-    const y = start + dir * step;
-    if (y < 0 || y >= WY) break;
-    if (solid(cx, y, cz)) return { lo: spanLow(cx, y, cz), hi: spanHigh(cx, y, cz) };
-  }
-  return null;
-}
-
-function spanLow(x, y, z) {
-  let lo = y;
-  while (solid(x, lo - 1, z)) lo -= 1;
-  return lo;
-}
-
-function spanHigh(x, y, z) {
-  let hi = y;
-  while (solid(x, hi + 1, z)) hi += 1;
-  return hi;
-}
-
 // ---------------------------------------------------------------- hazards
 
 function spawnWisps() {
   for (const wisp of wisps) scene.remove(wisp.group);
   wisps = [];
-  for (const island of islands) {
+  for (const isle of isles) {
     for (let i = 0; i < 2; i += 1) {
       const group = new THREE.Group();
       const core = new THREE.Mesh(
@@ -1386,16 +1873,16 @@ function spawnWisps() {
       halo.scale.set(2.4, 2.4, 1);
       group.add(halo);
       scene.add(group);
-      const radius = island.r * (0.7 + i * 0.2) + 1.5;
+      const radius = isle.r * (0.65 + i * 0.22) + 1.4;
       wisps.push({
         group,
-        cx: island.cx + 0.5,
-        cz: island.cz + 0.5,
+        cx: isle.cx + 0.5,
+        cz: isle.cz + 0.5,
         radius,
-        angle: i * Math.PI + island.cx * 0.2,
-        base: island.topY + 2.6 + i * 2.4,
+        angle: i * Math.PI + isle.cx * 0.2,
+        base: isle.bottomY - 2.4 - i * 2.6,
         bob: i * 1.7,
-        speed: 1 / radius, // one block a second around the island
+        speed: 1 / radius,
       });
     }
   }
@@ -1418,7 +1905,6 @@ function updateWisps(dt, elapsed) {
         const away = new THREE.Vector3(dx, 0, dz);
         if (away.lengthSq() < 0.001) away.set(1, 0, 0);
         away.normalize();
-        // About three blocks of shove, applied over a quarter second.
         state.push.copy(away).multiplyScalar(11);
         state.push.y = -gSign * 5;
         state.pushTimer = 0.28;
@@ -1500,7 +1986,6 @@ function ensureAudio() {
   audio.master.gain.value = 0.55;
   audio.master.connect(ctx.destination);
 
-  // Two seconds of noise, reused by the thocks, whooshes and the wind.
   const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
@@ -1638,8 +2123,8 @@ const el = {
   flash: document.getElementById('flash'),
   craft: document.getElementById('craft'),
   craftFoot: document.getElementById('craftFoot'),
-  recipeWood: document.getElementById('recipeWood'),
-  recipeCrystal: document.getElementById('recipeCrystal'),
+  recipePick: document.getElementById('recipePick'),
+  recipeAxe: document.getElementById('recipeAxe'),
 };
 
 for (let i = 0; i < 9; i += 1) {
@@ -1649,6 +2134,58 @@ for (let i = 0; i < 9; i += 1) {
   el.hotbar.appendChild(slot);
 }
 
+// Small pixel icons for the two tools, drawn once into data URLs.
+function drawToolIcon(kind) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 48;
+  const g = c.getContext('2d');
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  if (kind === 'pickaxe') {
+    g.strokeStyle = '#7d5733';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(15, 43);
+    g.lineTo(31, 13);
+    g.stroke();
+    g.strokeStyle = '#9aa6ae';
+    g.lineWidth = 8;
+    g.beginPath();
+    g.moveTo(8, 21);
+    g.quadraticCurveTo(24, 3, 40, 19);
+    g.stroke();
+    g.strokeStyle = '#e4edf3';
+    g.lineWidth = 2.4;
+    g.beginPath();
+    g.moveTo(10, 18);
+    g.quadraticCurveTo(24, 5, 38, 16);
+    g.stroke();
+  } else {
+    g.strokeStyle = '#7d5733';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(17, 43);
+    g.lineTo(30, 12);
+    g.stroke();
+    g.fillStyle = '#aeb9c0';
+    g.beginPath();
+    g.moveTo(23, 14);
+    g.quadraticCurveTo(33, 2, 43, 12);
+    g.quadraticCurveTo(37, 25, 26, 27);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = '#eef5f8';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(29, 13);
+    g.quadraticCurveTo(35, 7, 41, 12);
+    g.stroke();
+  }
+  return c.toDataURL();
+}
+
+const toolIcons = { pickaxe: drawToolIcon('pickaxe'), axe: drawToolIcon('axe') };
+
 function renderHotbar() {
   const slots = el.hotbar.children;
   for (let i = 0; i < 9; i += 1) {
@@ -1656,9 +2193,24 @@ function renderHotbar() {
     const node = slots[i];
     const swatch = node.querySelector('.swatch');
     const count = node.querySelector('.count');
+    node.classList.toggle('sel', i === state.selected);
+
+    if (data.kind === 'tool') {
+      node.classList.remove('empty');
+      swatch.classList.add('icon');
+      swatch.style.backgroundImage = `url(${toolIcons[data.tool]})`;
+      swatch.style.background = '';
+      swatch.style.backgroundColor = 'transparent';
+      swatch.style.backgroundImage = `url(${toolIcons[data.tool]})`;
+      const tier = data.tool === 'pickaxe' ? state.pickaxeTier : state.axeTier;
+      count.textContent = tier >= 2 ? 'II' : '';
+      continue;
+    }
+
+    swatch.classList.remove('icon');
+    swatch.style.backgroundImage = '';
     const empty = !data || data.id === AIR || data.count <= 0;
     node.classList.toggle('empty', empty);
-    node.classList.toggle('sel', i === selectedSlot);
     if (empty) {
       swatch.style.background = 'rgba(255,255,255,0.06)';
       count.textContent = '';
@@ -1680,6 +2232,18 @@ function scoreNow() {
   return state.crystals * 100 + state.blocksMined + state.blocksPlaced * 2 + bonus;
 }
 
+function toolLabel() {
+  const slot = selectedSlotData();
+  if (!slot || slot.kind === 'tool') {
+    const tool = currentTool();
+    if (tool === 'hand') return 'Bare hands';
+    const tier = tool === 'pickaxe' ? state.pickaxeTier : state.axeTier;
+    const name = tool === 'pickaxe' ? 'Pickaxe' : 'Axe';
+    return `${tier >= 2 ? 'Crystal-fanged' : 'Ridgestone'} ${name} · ${tier >= 2 ? '4×' : '2.2×'}`;
+  }
+  return `Holding ${BLOCKS[slot.id].name} ×${slot.count}`;
+}
+
 function updateHud() {
   el.hpValue.textContent = String(Math.round(state.hp));
   el.hpFill.style.width = `${Math.max(0, Math.min(100, state.hp))}%`;
@@ -1694,7 +2258,7 @@ function updateHud() {
   el.gravTime.classList.toggle('soon', state.flipTimer <= WARN_TIME);
   el.gravState.textContent = state.inverted ? 'gravity up' : 'gravity down';
   el.shardCount.textContent = `${state.shards} / ${MAX_SHARDS}`;
-  el.toolName.textContent = state.pickaxe === 2 ? 'Crystal pickaxe (4×)' : state.pickaxe === 1 ? 'Amberwood pickaxe (2×)' : 'Bare hands';
+  el.toolName.textContent = toolLabel();
   el.vignette.classList.toggle('warn', state.warning && state.mode === 'play');
 }
 
@@ -1729,29 +2293,32 @@ function showScreen(name) {
 }
 
 function refreshCraft() {
+  const stone = countOf(STONE);
   const wood = countOf(WOOD);
-  el.craftFoot.textContent = `You carry ${wood} amberwood, ${state.crystals} crystal.`;
-  el.recipeWood.classList.toggle('ready', wood >= 3);
-  el.recipeCrystal.classList.toggle('ready', state.crystals >= 3 && wood >= 2);
+  el.craftFoot.textContent = `You carry ${stone} ridgestone, ${wood} amberwood, ${state.crystals} crystal.`;
+  el.recipePick.classList.toggle('ready', stone >= 3 && wood >= 2);
+  el.recipeAxe.classList.toggle('ready', wood >= 2 && state.crystals >= 2);
 }
 
 function craft(which) {
   if (which === 0) {
-    if (state.pickaxe >= 1) { toast('You already carry that pickaxe'); return; }
-    if (countOf(WOOD) < 3) { toast('Need 3 amberwood'); return; }
-    spend(WOOD, 3);
-    state.pickaxe = Math.max(state.pickaxe, 1);
-    toast('Forged an amberwood pickaxe');
-  } else {
-    if (state.pickaxe >= 2) { toast('You already carry that pickaxe'); return; }
-    if (state.crystals < 3 || countOf(WOOD) < 2) { toast('Need 3 crystal + 2 amberwood'); return; }
-    state.crystals -= 3;
+    if (state.pickaxeTier >= 2) { toast('You already carry that pickaxe'); return; }
+    if (countOf(STONE) < 3 || countOf(WOOD) < 2) { toast('Need 3 ridgestone + 2 amberwood'); return; }
+    spend(STONE, 3);
     spend(WOOD, 2);
-    state.pickaxe = 2;
-    toast('Forged a gravity crystal pickaxe');
+    state.pickaxeTier = 2;
+    toast('Forged a crystal-fanged pickaxe');
+  } else {
+    if (state.axeTier >= 2) { toast('You already carry that axe'); return; }
+    if (state.crystals < 2 || countOf(WOOD) < 2) { toast('Need 2 crystal + 2 amberwood'); return; }
+    state.crystals -= 2;
+    spend(WOOD, 2);
+    state.axeTier = 2;
+    toast('Forged a crystal-fanged axe');
   }
   soundCraft();
   refreshCraft();
+  renderHotbar();
   updateHud();
 }
 
@@ -1875,8 +2442,9 @@ function updateOverlays() {
 
   const mining = state.mining;
   const id = mining.x >= 0 ? blockAt(mining.x, mining.y, mining.z) : AIR;
-  if (mining.x >= 0 && id !== AIR && BLOCKS[id].hardness !== Infinity) {
-    const total = BLOCKS[id].hardness / pickaxeMultiplier(id);
+  const def = BLOCKS[id];
+  if (mining.x >= 0 && def && def.hardness !== Infinity) {
+    const total = def.hardness / toolMultiplier(id);
     const fraction = Math.min(0.999, mining.progress / total);
     const stage = Math.min(2, Math.floor(fraction * 3));
     crackMesh.visible = true;
@@ -1897,8 +2465,6 @@ function updateOverlays() {
 const keys = new Set();
 let jumpQueued = false;
 
-// Ask for pointer lock without turning a refusal into an uncaught error: the browser rejects this
-// when the document is not active (an unfocused window, or a headless run), and the run goes on.
 function lockPointer() {
   if (document.pointerLockElement) return;
   const request = canvas.requestPointerLock();
@@ -1921,6 +2487,14 @@ function setMode(next) {
   }
 }
 
+function selectSlot(slot) {
+  if (slot < 0 || slot > 8) return;
+  state.selected = slot;
+  syncHeldModels();
+  renderHotbar();
+  updateHud();
+}
+
 function resetRun() {
   seedValue = Math.floor(Math.random() * 4294967295);
   startWorld(seedValue);
@@ -1932,25 +2506,22 @@ function resetRun() {
   state.shards = 0;
   state.blocksMined = 0;
   state.blocksPlaced = 0;
-  state.pickaxe = 0;
+  state.pickaxeTier = 1;
+  state.axeTier = 1;
   state.inverted = false;
   state.warning = false;
   state.mining.progress = 0;
   state.mining.x = -1;
   state.craftOpen = false;
   state.pushTimer = 0;
+  state.swing = 0;
   state.message = '';
   state.messageTimer = 0;
   el.toast.textContent = '';
   el.toast.classList.remove('show');
   el.craft.classList.add('hidden');
-  hotbar.splice(0, 9,
-    { id: DIRT, count: 10 }, { id: STONE, count: 8 }, { id: WOOD, count: 6 },
-    { id: SAND, count: 6 }, { id: LEAVES, count: 6 }, { id: GRASS, count: 4 },
-    { id: AIR, count: 0 }, { id: AIR, count: 0 }, { id: AIR, count: 0 },
-  );
-  selectedSlot = 0;
-  renderHotbar();
+  hotbar = freshHotbar();
+  selectSlot(0);
   showScreen(null);
   ensureAudio();
   updateHud();
@@ -1977,13 +2548,19 @@ window.addEventListener('mouseup', (event) => {
 
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
+window.addEventListener('wheel', (event) => {
+  if (state.mode !== 'play' || state.craftOpen) return;
+  const delta = event.deltaY > 0 ? 1 : -1;
+  selectSlot((state.selected + delta + 9) % 9);
+}, { passive: true });
+
 document.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement !== canvas) return;
   if (state.mode !== 'play') return;
   const sensitivity = 0.0022;
   // The camera rolls a half turn with the sky, so screen-right is world -X while inverted. Yaw is
-  // taken in the screen's frame here, which is what keeps a rightward mouse turning the view right
-  // on screen in both states: no control flips under the player when gravity does.
+  // taken in the screen's frame here, which keeps a rightward mouse turning the view right on
+  // screen in both states: no control flips under the player when gravity does.
   player.yaw += event.movementX * sensitivity * -gSign;
   player.pitch = THREE.MathUtils.clamp(player.pitch - event.movementY * sensitivity, -1.53, 1.53);
 });
@@ -2011,11 +2588,7 @@ document.addEventListener('keydown', (event) => {
   }
 
   if (event.code.startsWith('Digit') && state.mode === 'play') {
-    const slot = Number(event.code.slice(5)) - 1;
-    if (slot >= 0 && slot < 9) {
-      selectedSlot = slot;
-      renderHotbar();
-    }
+    selectSlot(Number(event.code.slice(5)) - 1);
   }
 
   if (event.code === 'Space' && state.mode === 'play') {
@@ -2095,7 +2668,29 @@ document.getElementById('pause').addEventListener('click', (event) => {
 let shotView = null;
 let shotMode = false;
 
-function updateCamera(elapsed) {
+function syncHeldModels() {
+  const tool = currentTool();
+  const slot = selectedSlotData();
+  body.pick.visible = tool === 'pickaxe';
+  body.axe.visible = tool === 'axe';
+  viewPick.visible = tool === 'pickaxe';
+  viewAxe.visible = tool === 'axe';
+  viewBlock.visible = slot.kind === 'block' && slot.id !== AIR && slot.count > 0;
+  if (viewBlock.visible) {
+    viewBlockMesh.material.color.setHex(BLOCKS[slot.id].swatch);
+  }
+}
+
+function updateViewmodel(dt) {
+  viewModel.visible = !shotMode && state.mode === 'play';
+  const sw = state.swing;
+  const bob = state.mode === 'play' && player.grounded ? Math.sin(elapsed * 7) * 0.008 : 0;
+  viewModel.position.set(0.55, -0.72 + bob - Math.sin(sw * Math.PI) * 0.05, -0.85);
+  viewModel.rotation.set(0.06 - Math.sin(sw * Math.PI) * 0.55, -0.3, 0.04);
+  if (!mouse.left) state.swing = Math.max(0, state.swing - dt * 3.4);
+}
+
+function updateCamera() {
   if (shotView) {
     camera.up.set(shotView.up[0], shotView.up[1], shotView.up[2]);
     camera.position.set(shotView.pos[0], shotView.pos[1], shotView.pos[2]);
@@ -2126,12 +2721,12 @@ function updateSkyOrbit(dt) {
     Math.sin(SUN_ELEVATION),
     -Math.sin(skyOrbit) * sunRing,
   );
-  sunSprite.position.copy(skyUniforms.sunDir.value).multiplyScalar(330);
+  sunSprite.position.copy(skyUniforms.sunDir.value).multiplyScalar(380);
   moonSprite.position.set(
     Math.cos(moonAngle) * moonRing,
     Math.sin(MOON_ELEVATION),
     -Math.sin(moonAngle) * moonRing,
-  ).multiplyScalar(330);
+  ).multiplyScalar(380);
   sunLight.position.copy(skyUniforms.sunDir.value).multiplyScalar(90);
 }
 
@@ -2155,11 +2750,11 @@ function updateSky(dt) {
   hemi.intensity = 1.15 + flipMix * 0.35;
   sunLight.intensity = 2.0 - flipMix * 1.4;
   fillLight.intensity = flipMix * 2.6;
-  ambient.intensity = 0.5 + flipMix * 0.25;
+  ambient.intensity = 0.55 + flipMix * 0.25;
 
   for (const puff of clouds.children) {
     puff.position.x += dt * 0.6;
-    if (puff.position.x > 110) puff.position.x -= 150;
+    if (puff.position.x > 150) puff.position.x -= 210;
   }
 }
 
@@ -2182,10 +2777,12 @@ function startWorld(seed) {
   seedValue = seed;
   state.seed = seed;
   const info = generateWorld(seed);
-  islands = info.islands;
+  isles = info.isles;
   crystalsInWorld = info.crystals;
+  forestInfo = info.forest;
 
   rebuildAll();
+  buildRiverLife(seed);
 
   for (const sprite of crystalGlows) scene.remove(sprite);
   crystalGlows.length = 0;
@@ -2193,8 +2790,6 @@ function startWorld(seed) {
   crystalLights.length = 0;
 
   for (const [x, y, z] of info.crystals) {
-    // Only ore with an open face gets a halo, set just outside that face so the rock it grows out
-    // of does not swallow it.
     let glowAt = null;
     if (!solid(x, y - 1, z)) glowAt = [x + 0.5, y - 0.1, z + 0.5];
     else if (!solid(x + 1, y, z)) glowAt = [x + 1.1, y + 0.5, z + 0.5];
@@ -2212,10 +2807,9 @@ function startWorld(seed) {
     crystalGlows.push(sprite);
   }
 
-  // A handful of real lights so the ore spills cyan across the rock around it.
-  const lit = islands.filter((island) => island.clusters.length);
-  for (const island of lit.slice(0, 4)) {
-    const anchor = island.clusters[0];
+  const lit = isles.filter((isle) => isle.clusters.length);
+  for (const isle of lit.slice(0, 4)) {
+    const anchor = isle.clusters[0];
     const light = new THREE.PointLight(0x63f2ea, 2.2, 18, 2);
     light.position.set(anchor.x, anchor.y - 1.2, anchor.z);
     scene.add(light);
@@ -2224,12 +2818,12 @@ function startWorld(seed) {
 
   spawnWisps();
 
-  const home = islands[0];
-  state.spawn.set(home.cx + 0.5, home.topY + HALF_HEIGHT + 0.02, home.cz + 0.5);
+  state.spawn.set(info.spawn.x, info.spawn.top + 1 + HALF_HEIGHT + 0.02, info.spawn.z);
   player.pos.copy(state.spawn);
   player.vel.set(0, 0, 0);
-  player.yaw = 0.7;
-  player.pitch = -0.18;
+  // Face the river, which runs just north of the spawn: the first thing you see is water.
+  player.yaw = -0.85;
+  player.pitch = -0.08;
   player.grounded = true;
   player.fallDistance = 0;
   player.invulnerable = 0;
@@ -2238,12 +2832,15 @@ function startWorld(seed) {
   state.flipTimer = FLIP_PERIOD;
   state.warning = false;
   state.pushTimer = 0;
+  state.swing = 0;
+  syncHeldModels();
   updateHud();
 }
 
 function setAvatarPose(pose) {
-  body.armRight.rotation.x = pose === 'mine' ? -2.1 : -0.35;
-  body.armRight.rotation.z = pose === 'mine' ? -0.12 : 0;
+  body.armRight.rotation.x = pose === 'mine' ? -1.25 : -0.35;
+  body.armRight.rotation.z = pose === 'mine' ? -0.3 : 0;
+  body.pick.rotation.set(0.5, 0, 0.18);
 }
 
 function placeAvatar() {
@@ -2251,7 +2848,7 @@ function placeAvatar() {
   const forward = new THREE.Vector3(Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   const right = new THREE.Vector3().crossVectors(up, forward);
   avatar.position.copy(player.pos);
-  avatar.position.y += gSign * HALF_HEIGHT; // the model stands feet-first on whichever face gravity pulls toward
+  avatar.position.y += gSign * HALF_HEIGHT;
   avatar.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, forward));
 }
 
@@ -2279,6 +2876,7 @@ function stepWorld(dt) {
   }
 
   if (state.mode === 'play' || state.mode === 'paused') updateWisps(dt, elapsed);
+  updateRiverLife(dt, elapsed);
 
   if (!state.craftOpen && state.mode === 'play' && mouse.right) {
     if (placeCooldown <= 0) placeBlock();
@@ -2320,21 +2918,21 @@ function frame(now) {
   }
 
   if (state.mode === 'title') {
-    const home = islands[0] ?? { cx: 32, cz: 32, r: 12, topY: 30 };
+    const hero = titleIsle();
     const t = now / 1000;
-    const crowd = crowdDirection(home);
-    const angle = Math.atan2(crowd.z, crowd.x) + Math.PI + Math.sin(t * 0.05) * 0.12;
-    const distance = home.r * 1.85 + 12;
+    const angle = hero.angle + Math.sin(t * 0.05) * 0.08;
+    const distance = hero.isle.r * 1.8 + 11;
     shotView = {
-      pos: [home.cx + Math.cos(angle) * distance, home.topY + 6, home.cz + Math.sin(angle) * distance],
-      look: [home.cx, home.topY - 2, home.cz],
+      pos: [hero.isle.cx + Math.cos(angle) * distance, hero.isle.topY + 2.5, hero.isle.cz + Math.sin(angle) * distance],
+      look: [hero.isle.cx, hero.isle.topY - 2.5, hero.isle.cz],
       up: [0, 1, 0],
     };
   } else if (shotView) {
     shotView = null;
   }
 
-  updateCamera(now / 1000);
+  updateViewmodel(delta);
+  updateCamera();
   updateOverlays();
   updateHudValuesThrottled(now);
   render();
@@ -2349,25 +2947,50 @@ function updateHudValuesThrottled(now) {
 
 // ---------------------------------------------------------------- screenshots
 
-// The direction, in the ground plane, from one island toward the rest of the archipelago.
-function crowdDirection(island) {
-  const dir = new THREE.Vector3();
-  for (const other of islands) {
-    if (other === island) continue;
-    dir.x += other.cx - island.cx;
-    dir.z += other.cz - island.cz;
+function titleIsle() {
+  let best = isles[0];
+  let bestGap = -Infinity;
+  for (const isle of isles) {
+    let nearest = Infinity;
+    for (const other of isles) {
+      if (other === isle) continue;
+      nearest = Math.min(nearest, Math.hypot(other.cx - isle.cx, other.cz - isle.cz));
+    }
+    if (nearest > bestGap) { bestGap = nearest; best = isle; }
   }
-  if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
-  return dir.normalize();
+  let crowdX = 0;
+  let crowdZ = 0;
+  for (const other of isles) {
+    if (other === best) continue;
+    crowdX += other.cx - best.cx;
+    crowdZ += other.cz - best.cz;
+  }
+  const angle = Math.atan2(crowdZ, crowdX) + Math.PI * 0.85;
+  return { isle: best, angle };
 }
 
-// The cluster on an island's underside nearest a wanted ground-plane direction.
-function clusterToward(island, want) {
+// The isle whose nearest neighbour is farthest: it can fill a shot alone, open sky around it.
+function loneliestIsland() {
+  let best = isles[0];
+  let bestGap = -Infinity;
+  for (const isle of isles) {
+    if (!isle.clusters.length) continue;
+    let nearest = Infinity;
+    for (const other of isles) {
+      if (other === isle) continue;
+      nearest = Math.min(nearest, Math.hypot(other.cx - isle.cx, other.cz - isle.cz));
+    }
+    if (nearest > bestGap) { bestGap = nearest; best = isle; }
+  }
+  return best;
+}
+
+function clusterToward(isle, want) {
   let best = null;
   let bestScore = -Infinity;
-  for (const cluster of island.clusters) {
-    const dx = cluster.x - island.cx;
-    const dz = cluster.z - island.cz;
+  for (const cluster of isle.clusters) {
+    const dx = cluster.x - isle.cx;
+    const dz = cluster.z - isle.cz;
     const len = Math.hypot(dx, dz) || 1;
     const score = (dx / len) * want.x + (dz / len) * want.z;
     if (score > bestScore) { bestScore = score; best = cluster; }
@@ -2385,37 +3008,47 @@ function crystalCellNear(cluster) {
   return best;
 }
 
-// The island whose nearest neighbour is farthest: it can fill a shot alone, with open sky around it.
-function loneliestIsland() {
-  let best = islands[0];
-  let bestGap = -Infinity;
-  for (const island of islands) {
-    if (!island.clusters.length) continue;
-    let nearest = Infinity;
-    for (const other of islands) {
-      if (other === island) continue;
-      nearest = Math.min(nearest, Math.hypot(other.cx - island.cx, other.cz - island.cz));
-    }
-    if (nearest > bestGap) { bestGap = nearest; best = island; }
-  }
-  return best;
-}
-
-function topSolidAt(x, z) {
-  const cx = Math.floor(x);
-  const cz = Math.floor(z);
-  if (cx < 0 || cz < 0 || cx >= WX || cz >= WZ) return -1;
-  for (let y = WY - 1; y >= 0; y -= 1) if (solid(cx, y, cz)) return y;
-  return -1;
-}
-
-// A standing miner for the staged scenes: feet on the given face, facing yaw, pickaxe raised.
 function stageMiner(x, z, feetY, yaw) {
   player.pos.set(x, feetY + gSign * -HALF_HEIGHT, z);
   player.yaw = yaw;
   player.vel.set(0, 0, 0);
   setAvatarPose('mine');
   avatar.visible = true;
+}
+
+// A staged camera reading: a screenshot shows this isle alone, so the frame holds no half-cropped
+// neighbour. Only blocks above the isles' undersides are cleared; the continent is untouched.
+function soloIsle(keep) {
+  for (const isle of isles) {
+    if (isle === keep) continue;
+    const span = Math.ceil(isle.r * 1.06) + 2;
+    for (let dz = -span; dz <= span; dz += 1) {
+      for (let dx = -span; dx <= span; dx += 1) {
+        if (Math.hypot(dx, dz) > isle.r + 3) continue;
+        const x = isle.cx + dx;
+        const z = isle.cz + dz;
+        if (x < 1 || z < 1 || x >= WX - 1 || z >= WZ - 1) continue;
+        for (let y = Math.max(2, isle.bottomY - 1); y < WY; y += 1) world[cellIndex(x, y, z)] = AIR;
+      }
+    }
+  }
+  rebuildAll();
+  for (const wisp of wisps) scene.remove(wisp.group);
+  wisps = [];
+}
+
+function carveSeam(x, y, z, width, height) {
+  for (let dx = -width; dx <= width; dx += 1) {
+    for (let dy = 0; dy <= height; dy += 1) {
+      for (let dz = 0; dz <= 1; dz += 1) {
+        const xx = x + dx;
+        const yy = y + dy;
+        const zz = z + dz;
+        if (xx < 1 || yy < 1 || zz < 1 || xx >= WX - 1 || yy >= WY - 1 || zz >= WZ - 1) continue;
+        world[cellIndex(xx, yy, zz)] = CRYSTAL;
+      }
+    }
+  }
 }
 
 function stageShot(name) {
@@ -2429,11 +3062,10 @@ function stageShot(name) {
   state.blocksMined = 26;
   state.blocksPlaced = 9;
   state.time = 138;
-  state.pickaxe = 1;
+  state.pickaxeTier = 1;
+  state.axeTier = 1;
   state.bestScore = 12480;
   document.getElementById('bestScore').textContent = String(state.bestScore);
-  renderHotbar();
-  updateHud();
   avatar.visible = true;
   setAvatarPose('stand');
   flipMix = 0;
@@ -2441,8 +3073,13 @@ function stageShot(name) {
   gSign = -1;
   state.flipTimer = 22.4;
   particles.length = 0;
-
-  const home = islands[0];
+  hotbar = freshHotbar();
+  hotbar[2] = { kind: 'block', id: DIRT, count: 14 };
+  hotbar[3] = { kind: 'block', id: STONE, count: 9 };
+  hotbar[4] = { kind: 'block', id: WOOD, count: 7 };
+  hotbar[5] = { kind: 'block', id: SAND, count: 6 };
+  state.selected = 0;
+  syncHeldModels();
 
   if (name === 'title') {
     state.mode = 'title';
@@ -2451,22 +3088,37 @@ function stageShot(name) {
     avatar.visible = false;
     sunSprite.visible = true;
     moonSprite.visible = true;
-    const crowd = crowdDirection(home);
-    const angle = Math.atan2(crowd.z, crowd.x) + Math.PI * 0.82;
-    const distance = home.r * 1.75 + 11;
+    const hero = titleIsle();
+    soloIsle(hero.isle);
+    const distance = hero.isle.r * 2.1 + 10;
+    const angle = Math.atan2(-0.6, 0.5);
     shotView = {
-      pos: [home.cx + Math.cos(angle) * distance, home.topY + 5, home.cz + Math.sin(angle) * distance],
-      look: [home.cx, home.topY - 1, home.cz],
+      pos: [
+        hero.isle.cx + Math.cos(angle) * distance,
+        hero.isle.topY + 27,
+        hero.isle.cz + Math.sin(angle) * distance,
+      ],
+      look: [hero.isle.cx, hero.isle.topY + 13, hero.isle.cz],
       up: [0, 1, 0],
     };
+    renderHotbar();
+    updateHud();
     return;
   }
 
   if (name === 'inverted') {
-    // One island alone against the violet sky: the player stands on its underside, the seam lighting him.
-    const island = loneliestIsland();
-    const crowd = crowdDirection(island);
-    const cluster = clusterToward(island, crowd.clone().negate()) ?? island.clusters[0];
+    // One isle alone against the violet sky: the player stands on its underside, the seam lighting him.
+    const isle = loneliestIsland();
+    soloIsle(isle);
+    let crowdX = 0;
+    let crowdZ = 0;
+    for (const other of isles) {
+      if (other === isle) continue;
+      crowdX += other.cx - isle.cx;
+      crowdZ += other.cz - isle.cz;
+    }
+    const crowd = new THREE.Vector3(crowdX, 0, crowdZ).normalize();
+    const cluster = clusterToward(isle, crowd.clone().negate()) ?? isle.clusters[0];
     const cell = cluster ? crystalCellNear(cluster) : null;
     state.inverted = true;
     gSign = 1;
@@ -2474,19 +3126,17 @@ function stageShot(name) {
     state.flipTimer = 21.4;
     state.crystals = 8;
     state.shards = 4;
-    const cx = cluster ? cluster.x : island.cx + 0.5;
-    const cz = cluster ? cluster.z : island.cz + 0.5;
-    const cy = cell ? cell[1] : island.topY - 5;
-    const out = new THREE.Vector3(cx - island.cx, 0, cz - island.cz).normalize();
+    const cx = cluster ? cluster.x : isle.cx + 0.5;
+    const cz = cluster ? cluster.z : isle.cz + 0.5;
+    const cy = cell ? cell[1] : isle.topY - 5;
+    const out = new THREE.Vector3(cx - isle.cx, 0, cz - isle.cz).normalize();
     const side = new THREE.Vector3(-out.z, 0, out.x);
 
-    // Stand beside the seam, on the underside, facing into the glow.
     const px = cx + side.x * 1.3;
     const pz = cz + side.z * 1.3;
     stageMiner(px, pz, cy, Math.atan2(cx - px, -(cz - pz)));
 
-    // From below and a little wider: the island fills the frame, the sky only beyond its edge.
-    const camDist = island.r * 0.62 + 3.4;
+    const camDist = isle.r * 0.62 + 3.4;
     const cam = new THREE.Vector3(cx, cy, cz).addScaledVector(out, camDist);
     cam.y = cy - 4.6;
     burst(cx + 0.5, cy - 0.2, cz + 0.5, 0x9bfff8, 18, 2.4);
@@ -2495,99 +3145,28 @@ function stageShot(name) {
       look: [cx + 0.5, cy - 0.9, cz + 0.5],
       up: [0, -1, 0],
     };
+    renderHotbar();
     updateHud();
     return;
   }
 
   if (name === 'cover') {
-    // Daylight, low and close on the crowd-facing rim: a shallow cut in the turf has opened a seam in
-    // the rock below the edge, and the player stands in it swinging at the crystal. Past the lip, the
-    // rest of the archipelago and its clouds.
-    const crowd = crowdDirection(home);
-    const out = new THREE.Vector3(crowd.x, 0, crowd.z).normalize();
-    const side = new THREE.Vector3(-out.z, 0, out.x);
-
-    // The last solid column along the crowd direction is the rim.
-    let rimT = home.r - 3;
-    for (let t = home.r - 6; t <= home.r + 1; t += 1) {
-      const x = Math.round(home.cx + out.x * t);
-      const z = Math.round(home.cz + out.z * t);
-      if (topSolidAt(x, z) >= 0) rimT = t;
-    }
-    const rimX = Math.round(home.cx + out.x * rimT);
-    const rimZ = Math.round(home.cz + out.z * rimT);
-    const rimTop = Math.max(6, topSolidAt(rimX, rimZ));
-
-    // Cut a three-deep working face back from the rim, three blocks wide.
-    for (let d = 1; d <= 3; d += 1) {
-      for (let s = -1; s <= 1; s += 1) {
-        const x = Math.round(rimX - out.x * d + side.x * s);
-        const z = Math.round(rimZ - out.z * d + side.z * s);
-        for (let y = rimTop; y >= rimTop - 2; y -= 1) {
-          if (x > 0 && z > 0 && x < WX - 1 && z < WZ - 1) world[cellIndex(x, y, z)] = AIR;
-        }
-      }
-    }
-    // The exposed rock of the rim wall is the seam: three wide, two high, bright cyan.
-    const seam = [];
-    for (let s = -1; s <= 1; s += 1) {
-      for (let h = 1; h <= 2; h += 1) {
-        const x = rimX + Math.round(side.x * s);
-        const z = rimZ + Math.round(side.z * s);
-        const y = rimTop - h;
-        if (x > 0 && z > 0 && x < WX - 1 && z < WZ - 1) {
-          world[cellIndex(x, y, z)] = CRYSTAL;
-          seam.push([x + 0.5, y + 0.5, z + 0.5]);
-        }
-      }
-    }
-    rebuildAll();
-
-    // Light the seam, so the cover's foreground glows like it does in play.
-    const seamLight = new THREE.PointLight(0x63f2ea, 3.4, 14, 2);
-    seamLight.position.set(rimX + out.x * 0.4 + 0.5, rimTop - 1.2, rimZ + out.z * 0.4 + 0.5);
-    scene.add(seamLight);
-    const seamGlow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture, color: 0x8ffff8, blending: THREE.AdditiveBlending,
-      depthWrite: false, transparent: true, opacity: 0.85, toneMapped: false,
-    }));
-    seamGlow.position.set(rimX + 0.5 - out.x * 1.0, rimTop - 1.0, rimZ + 0.5 - out.z * 1.0);
-    seamGlow.scale.set(6.4, 6.4, 1);
-    scene.add(seamGlow);
-
-    // The miner stands in the cut, back to us, pickaxe into the seam.
-    const px = rimX - out.x * 2.4 + 0.5;
-    const pz = rimZ - out.z * 2.4 + 0.5;
-    stageMiner(px, pz, rimTop - 2, Math.atan2(out.x, -out.z));
-    state.crystals = 7;
-    state.mining.x = Math.round(rimX + side.x * 0.5);
-    state.mining.y = rimTop - 1;
-    state.mining.z = Math.round(rimZ + side.z * 0.5);
-    if (blockAt(state.mining.x, state.mining.y, state.mining.z) !== CRYSTAL) {
-      state.mining.x = rimX;
-      state.mining.z = rimZ;
-    }
-    state.mining.progress = BLOCKS[CRYSTAL].hardness * 0.7;
-    const spark = seam[Math.floor(seam.length / 2)] ?? [rimX + 0.5, rimTop - 1, rimZ + 0.5];
-    burst(spark[0], spark[1], spark[2], 0x9bfff8, 22, 2.2);
-
-    const cam = new THREE.Vector3(px - out.x * 3.9, rimTop + 1.7, pz - out.z * 3.9)
-      .addScaledVector(side, 1.2);
-    shotView = {
-      pos: cam.toArray(),
-      look: [rimX + 0.5 + out.x * 1.2, rimTop - 0.2, rimZ + 0.5 + out.z * 1.2],
-      up: [0, 1, 0],
-    };
-    updateHud();
+    stageCoverShot();
     return;
   }
 
-  // mining: the player works an underside seam with the crack stages and sparks showing, filmed from
-  // off the island's edge so the ore reads against open violet sky instead of a wall of stone.
-  const island = loneliestIsland();
-  const crowd = crowdDirection(island);
-  // The cluster nearest the rim on the side the rest of the archipelago does not sit behind.
-  const cluster = clusterToward(island, crowd.clone().negate()) ?? island.clusters[0];
+  // mining: a close-up of an underside seam, the miner's pickaxe buried in the glow.
+  const isle = loneliestIsland();
+  soloIsle(isle);
+  let crowdX = 0;
+  let crowdZ = 0;
+  for (const other of isles) {
+    if (other === isle) continue;
+    crowdX += other.cx - isle.cx;
+    crowdZ += other.cz - isle.cz;
+  }
+  const crowd = new THREE.Vector3(crowdX, 0, crowdZ).normalize();
+  const cluster = clusterToward(isle, crowd.clone().negate()) ?? isle.clusters[0];
   const cell = cluster ? crystalCellNear(cluster) : null;
   if (!cell) return;
   const [x, y, z] = cell;
@@ -2597,40 +3176,138 @@ function stageShot(name) {
   state.flipTimer = 33.6;
   state.crystals = 6;
 
-  // Stand on the underside a step back from the ore, facing it, and hold the swing.
-  const outward = new THREE.Vector3(x + 0.5 - island.cx, 0, z + 0.5 - island.cz).normalize();
+  const outward = new THREE.Vector3(x + 0.5 - isle.cx, 0, z + 0.5 - isle.cz).normalize();
   const side = new THREE.Vector3(-outward.z, 0, outward.x);
-  const px = x + 0.5 + side.x * 2.4 + outward.x * 0.6;
-  const pz = z + 0.5 + side.z * 2.4 + outward.z * 0.6;
+  const px = x + 0.5 + side.x * 1.9 + outward.x * 0.5;
+  const pz = z + 0.5 + side.z * 1.9 + outward.z * 0.5;
   stageMiner(px, pz, y, Math.atan2(x + 0.5 - px, -(z + 0.5 - pz)));
   state.mining.x = x;
   state.mining.y = y;
   state.mining.z = z;
   state.mining.progress = BLOCKS[CRYSTAL].hardness * 0.74;
-  updateHud();
 
-  // Hold the camera out past the seam, low under the island, with the rim running away at the top of
-  // the frame and the crystal centred.
   const cam = new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5)
-    .addScaledVector(outward, island.r * 0.5 + 5.4)
-    .addScaledVector(side, 2.8);
-  cam.y = y - 2.2;
+    .addScaledVector(outward, 4.6)
+    .addScaledVector(side, 2.1);
+  cam.y = y - 1.3;
   burst(x + 0.5 - outward.x * 0.5, y - 0.05, z + 0.5 - outward.z * 0.5, 0x9bfff8, 26, 3.0);
   shotView = { pos: cam.toArray(), look: [x + 0.5, y + 0.35, z + 0.5], up: [0, -1, 0] };
   highlight.visible = true;
   highlight.position.set(x + 0.5, y + 0.5, z + 0.5);
+  renderHotbar();
+  updateHud();
 }
 
-// A shot keeps painting: the browser composites the drawing buffer it last saw, and a still frame
-// stops being presented once it is handed to the compositor.
+// The cover: a low camera at the water's edge, a big crystal seam in the bank ahead, the miner
+// swinging at it, and the wood and the river running away behind him.
+function stageCoverShot() {
+  const fx = forestInfo.cx;
+  const fz = forestInfo.cz;
+  let bestX = 20;
+  let bestScore = Infinity;
+  let bestSide = 1;
+  for (let x = 14; x <= WX - 14; x += 1) {
+    const rz = riverCenterZ(x);
+    const hw = riverHalfWidth(x);
+    const side = fz < rz ? -1 : 1; // seam on the forest bank, camera across the water
+    const bankZ = rz + side * (hw + 2);
+    const fxDist = Math.hypot(x - fx, bankZ - fz);
+    const heightPenalty = Math.abs(topSolidY(x, bankZ) - BANK_HEIGHT) * 0.4;
+    const score = fxDist + heightPenalty;
+    if (score < bestScore) { bestScore = score; bestX = x; bestSide = side; }
+  }
+
+  const x = bestX;
+  const rz = riverCenterZ(x);
+  const hw = riverHalfWidth(x);
+  const side = bestSide;
+  // Whole-number cells: a fractional z here would make every world write below a no-op.
+  const bankZ = Math.floor(rz + side * (hw + 2));
+  const bankTop = topSolidY(x, bankZ);
+
+  // A five-wide, three-high crystal seam pushed out of the bank, with the rock around it cleared.
+  for (let dx = -3; dx <= 3; dx += 1) {
+    for (let dy = -1; dy <= 4; dy += 1) {
+      for (let dz = -1; dz <= 2; dz += 1) {
+        const xx = x + dx;
+        const yy = bankTop + dy;
+        const zz = bankZ - side * dz;
+        if (xx < 1 || yy < 1 || zz < 1 || xx >= WX - 1 || yy >= WY - 2 || zz >= WZ - 1) continue;
+        world[cellIndex(xx, yy, zz)] = AIR;
+      }
+    }
+  }
+  for (let dz = 0; dz <= 1; dz += 1) {
+    for (let dy = 0; dy <= 1; dy += 1) {
+      const xx = x + (dz === 0 ? -1 : 1);
+      const yy = bankTop + dy;
+      const zz = bankZ - side * dz;
+      if (xx < 1 || yy < 1 || zz < 1 || xx >= WX - 1 || yy >= WY - 2 || zz >= WZ - 1) continue;
+      world[cellIndex(xx, yy, zz)] = CRYSTAL;
+    }
+  }
+  carveSeam(x, bankTop, bankZ, 2, 1);
+  // Re-lay the bank under the seam so it does not float.
+  for (let dx = -3; dx <= 3; dx += 1) {
+    for (let dz = -2; dz <= 2; dz += 1) {
+      const xx = x + dx;
+      const zz = bankZ - side * dz;
+      if (xx < 1 || zz < 1 || xx >= WX - 1 || zz >= WZ - 1) continue;
+      for (let y = bankTop - 2; y <= bankTop; y += 1) {
+        if (y < 1) continue;
+        if (!solid(xx, y, zz)) world[cellIndex(xx, y, zz)] = y === bankTop ? GRASS : DIRT;
+      }
+    }
+  }
+  rebuildAll();
+
+  const seamLight = new THREE.PointLight(0x63f2ea, 3.6, 16, 2);
+  seamLight.position.set(x + 0.5, bankTop + 1.4, bankZ - side * 0.6 + 0.5);
+  scene.add(seamLight);
+  const seamGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture, color: 0x8ffff8, blending: THREE.AdditiveBlending,
+    depthWrite: false, transparent: true, opacity: 0.9, toneMapped: false,
+  }));
+  seamGlow.position.set(x + 0.5, bankTop + 1.2, bankZ - side * 0.4 + 0.5);
+  seamGlow.scale.set(7.2, 7.2, 1);
+  scene.add(seamGlow);
+
+  // The miner stands in the shallows to the left of the seam, pickaxe already into it, so his
+  // body never hides the crystal from the camera across the water.
+  const mineX = x - 2.6;
+  const mineZ = bankZ - side * 3.1;
+  const mineFeet = Math.max(RIVER_BED + 1, topSolidY(Math.floor(mineX), Math.floor(mineZ)) + 1);
+  stageMiner(mineX, mineZ, mineFeet, Math.atan2(x + 0.5 - mineX, -(bankZ + 0.5 - mineZ)));
+  state.mining.x = x - 1;
+  state.mining.y = bankTop + 1;
+  state.mining.z = bankZ - side;
+  state.mining.progress = BLOCKS[CRYSTAL].hardness * 0.6;
+  burst(x + 0.6, bankTop + 1.4, bankZ + 0.2, 0x9bfff8, 22, 2.2);
+
+  // Camera just above the water, on the far side of the river, low and close, slightly right of
+  // the seam so the miner and the crystal wall read side by side.
+  const camX = x + 4.9;
+  const camZ = rz - side * (hw * 0.25);
+  shotView = {
+    pos: [camX, RIVER_SURFACE + 0.55, camZ],
+    look: [x + 0.9, bankTop + 1.45, bankZ + 0.5],
+    up: [0, 1, 0],
+  };
+  state.crystals = 7;
+  renderHotbar();
+  updateHud();
+}
+
 function runShot(name) {
   shotMode = true;
   stageShot(name);
   let painted = 0;
   function paint() {
     if (avatar.visible) placeAvatar();
-    updateCamera(performance.now() / 1000);
+    updateViewmodel(1 / 60);
+    updateCamera();
     updateSky(1 / 60);
+    updateRiverLife(1 / 60, performance.now() / 1000);
     updateOverlays();
     render();
     painted += 1;
@@ -2658,7 +3335,7 @@ startWorld(seedValue);
 renderHotbar();
 updateHud();
 showScreen('title');
-updateCamera(0);
+updateCamera();
 updateSky(0);
 render();
 
